@@ -109,7 +109,8 @@ export function createWorkbench(container, options = {}) {
   const background = new AppBackground(workbench.root,viewState,preferenceAssets,settings=>preview.normalizeBackground(settings));
   let userFonts, userAppearance;
   let fileService;
-  let exportFileHandle,introBackground,introSound,exportRequestActive=false;
+  let exportOutput = {};
+  let introBackground,introSound,exportRequestActive=false;
   let coverOutputHandle, coverExportActive = false;
   let introPending=Promise.resolve(),introQueued=0;
   let exportPageActive = false, exportSyncSequence = 0;
@@ -181,14 +182,38 @@ export function createWorkbench(container, options = {}) {
       if(video.wavBlob)await fileService.download(video.wavBlob,videoFileName(filename,".wav"));
     }});
   const refreshExport=()=>{if(viewState.activeEditorKey==="export"){workbench.pageKey="";workbench.update();}};
-  async function chooseExportFile(values) {
+  async function chooseExportFile(values, output = exportOutput) {
+    if (!project || loadingDocument) return;
     const capabilities=await preview.getExportCapabilities(values);
+    if (output !== exportOutput || loadingDocument) return;
     if(!fileService.pickSaveFile)return null;
     try {
       const handle=await fileService.pickSaveFile({suggestedName:videoFileName(values.outputPath,capabilities.extension),
-        types:[{description:"视频",accept:{[capabilities.mimeType]:[capabilities.extension]}}]});
-      values.outputPath=handle.name;exportFileHandle=handle;refreshExport();return handle;
-    } catch(error){if(error.name==="AbortError")return undefined;throw error;}
+        types:[{description:capabilities.extension.slice(1).toUpperCase(),accept:{[capabilities.mimeType]:[capabilities.extension]}}]});
+      if (output !== exportOutput || loadingDocument) return;
+      values.outputPath = (workbench.documentSession.exportValues ||= {}).outputPath = handle.name;
+      output.fileHandle = handle;
+      refreshExport();
+      return handle;
+    } catch (error) {
+      if (output !== exportOutput || loadingDocument || error.name === "AbortError") return;
+      if (error.name === "SecurityError") return null;
+      throw error;
+    }
+  }
+  async function chooseCoverFile(name, owner) {
+    if (loadingDocument) return;
+    try {
+      const handle = await fileService.pickSaveFile({ suggestedName: name,
+        types: [{ description: /\.png$/i.test(name) ? "PNG" : "JPEG", accept: { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] } }] });
+      if (project !== owner || loadingDocument) return;
+      coverOutputHandle = handle;
+      return handle;
+    } catch (error) {
+      if (project !== owner || loadingDocument || error.name === "AbortError") return;
+      if (error.name === "SecurityError") return null;
+      throw error;
+    }
   }
   function recordProject(snapshot = workbench.documentSession, { owner = project, chartText = workbench.sourceEditor.input.value,
     session = workbench.documentSession, activeEditorKey = viewState.activeEditorKey } = {}) {
@@ -207,7 +232,7 @@ export function createWorkbench(container, options = {}) {
   }
   async function refreshRecent() {
     const recentDocuments = (await projectStore.recent()).map(record => ({
-      id: record.id, label: record.title || record.filePath, path: record.filePath,
+      id: record.id, label: record.title || record.filePath, path: record.filePath, updatedAt: record.updatedAt,
     }));
     workbench.setDocument({ ...workbench.documentSession, recentDocuments });
   }
@@ -529,6 +554,7 @@ export function createWorkbench(container, options = {}) {
     }
     if (sequence !== loadSequence) return info;
     project = nextProject; loadingDocument = false; workbench.sourceEditor.input.readOnly = false;
+    exportOutput = {};
     viewState.setPreference("lastSessionProjectId", project.id);
     coverOutputHandle = null;
     workbench.sourceEditor.setFollowState({ active: false });
@@ -698,8 +724,8 @@ export function createWorkbench(container, options = {}) {
     if(id==="export.settings") {
       await navigationPending;
       Object.assign(workbench.documentSession.exportValues||={},args);
+      if ("outputPath" in args || "outputMode" in args) exportOutput = {};
       if ("introFontDisplayPath" in args || "introFontBodyPath" in args) await showFontSamples();
-      if("outputPath" in args || "outputMode" in args)exportFileHandle=null;
       if ("outputMode" in args) {
         const values = workbench.documentSession.exportValues;
         const capabilities = await preview.getExportCapabilities(values);
@@ -758,15 +784,21 @@ export function createWorkbench(container, options = {}) {
       if(exportRequestActive)throw new Error("视频导出任务运行中");
       exportRequestActive=true;
       try {
-        const values={...(workbench.documentSession.exportValues||{})};
         if(!project)throw new Error("请打开谱面工程");
-        if(!exportFileHandle){const selected=await chooseExportFile(values);if(selected===undefined)return;}
+        const owner = project, output = exportOutput;
+        const isCurrent = () => project === owner && !loadingDocument && output === exportOutput;
+        if (!isCurrent()) return;
+        const values={...(workbench.documentSession.exportValues||{})};
+        const fileHandle = output.fileHandle ?? await chooseExportFile(values, output);
+        if (fileHandle === undefined) return;
         await editPending;
         await introPending;
+        if (!isCurrent()) return;
         await preview.setIntroAudition({enabled:false});
         const [document,state,audio]=await Promise.all([preview.getDocument(),preview.getState(),preview.audioCommand("audio.getSettings")]);
-        const request={chart:{...project.input,maidata:document.sourceText,filePath:document.filePath},
-          difficulty:values.selectedDifficultyId??document.activeDifficultyId,fileName:values.outputPath,fileHandle:exportFileHandle};
+        if (!isCurrent()) return;
+        const request={chart:{...owner.input,maidata:document.sourceText,filePath:document.filePath},
+          difficulty:values.selectedDifficultyId??document.activeDifficultyId,fileName:values.outputPath,fileHandle};
         return await exportJobs.start(request,{...values,introSound:introSound || null,introBackground:values.introBackgroundModeIndex===1?introBackground:undefined,
           showChartInfoHud:values.showChartInfoHud??false,showObjectStatsHud:values.showObjectStatsHud??false,clockCountEnabled:values.clockCountEnabled??true},
           {settings:state.settings,audio:audio.settings,performance:state.performance,hidePv:Boolean(viewState.preferences.previewHidePv)});
@@ -992,11 +1024,8 @@ export function createWorkbench(container, options = {}) {
     }
     if (id === "cover.browseOutputFile") {
       if (!fileService.pickSaveFile) return workbench.documentSession.coverValues?.outputFile || "card.jpg";
-      try {
-        coverOutputHandle = await fileService.pickSaveFile({ suggestedName: coverFileName(workbench.documentSession.coverValues?.outputFile),
-          types: [{ description: "封面图片", accept: { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] } }] });
-        return coverOutputHandle.name;
-      } catch (error) { if (error.name !== "AbortError") throw error; return; }
+      const name = coverFileName(workbench.documentSession.coverValues?.outputFile);
+      return (await chooseCoverFile(name, project))?.name;
     }
     if (id === "cover.importLayout") {
       const [file] = await reader(".json",false,false,"cover_layout"); return file ? JSON.parse(await file.text()) : null;
@@ -1012,17 +1041,19 @@ export function createWorkbench(container, options = {}) {
       if (coverExportActive) throw new Error("封面导出任务运行中");
       coverExportActive = true;
       try {
+        const owner = project;
         const name = coverFileName(workbench.documentSession.coverValues?.outputFile);
-        if (fileService.pickSaveFile && coverOutputHandle?.name !== name) {
-          try {
-            coverOutputHandle = await fileService.pickSaveFile({ suggestedName: name,
-              types: [{ description: "封面图片", accept: { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] } }] });
-          } catch (error) { if (error.name === "AbortError") return; throw error; }
+        let handle = coverOutputHandle;
+        if (fileService.pickSaveFile && handle?.name !== name) {
+          handle = await chooseCoverFile(name, owner);
+          if (handle === undefined) return;
         }
-        const result = await canvas.exportImage({ type: /\.png$/i.test(coverOutputHandle?.name || name) ? "image/png" : "image/jpeg" });
-        if (coverOutputHandle) await fileService.write({ fileHandle: coverOutputHandle }, result.blob);
-        else await fileService.download(result.blob, name);
-        workbench.status(`封面导出完成：${coverOutputHandle?.name || name}`); return { ...result, name: coverOutputHandle?.name || name };
+        const filename = handle?.name || name;
+        const result = await canvas.exportImage({ type: /\.png$/i.test(filename) ? "image/png" : "image/jpeg" });
+        if (project !== owner || loadingDocument) return;
+        if (handle) await fileService.write({ fileHandle: handle }, result.blob);
+        else await fileService.download(result.blob, filename);
+        workbench.status(`封面导出完成：${filename}`); return { ...result, name: filename };
       } finally { coverExportActive = false; }
     }
     if (id === "cover.canvasChanged") {
@@ -1171,6 +1202,8 @@ export function createWorkbench(container, options = {}) {
       await flushRecovery();
       const result = await preview.documentCommand("document.close", { documentOpenGeneration: workbench.documentSession.documentOpenGeneration });
       project = null; viewState.setPreference("lastSessionProjectId", null); applyDocument(result.document);
+      exportOutput = {};
+      coverOutputHandle = null;
       viewState.openEditorTabs = ["welcome"]; viewState.editorHistory = []; viewState.openEditor("welcome");
       return;
     }
@@ -1183,9 +1216,10 @@ export function createWorkbench(container, options = {}) {
       if (!selected) return;
       if (!await confirmDocumentChange()) return;
       workbench.status(`载入文件夹：${selected.label} · ${files.length} 个文件`);
-      const previous = (await projectStore.listSummaries()).find(record => record.filePath === selected.path);
+      const binding = { filePath: selected.path, fileHandle: folder.handles.get(selected.path), directoryHandle: folder.directoryHandle };
+      const previous = await projectStore.findProject(binding);
       const savedProject = { id: previous && !previous.dirty && previous.recent !== false ? previous.id : randomUuid(), filePath: selected.path,
-        binding: { filePath: selected.path, fileHandle: folder.handles.get(selected.path), directoryHandle: folder.directoryHandle },
+        binding,
         input: { audio: selected.chart.audio, cover: selected.chart.cover, video: selected.chart.video },
         files: [...selected.files].filter(([path]) => path !== selected.path) };
       await open(selected.chart, selected.path, selected.files, savedProject);

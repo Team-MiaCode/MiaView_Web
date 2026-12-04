@@ -10,15 +10,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const browser = process.env.MIACODE_BROWSER || "chromium";
 assert.ok(["chromium", "firefox"].includes(browser), browser);
 const output = join(root, "artifacts/stage2", browser); mkdirSync(output, { recursive: true });
-const common = ["document-fields", "editor-core", "editor-ime", "project-files", "project-media", "resources-core",
+const chromium = ["document-fields", "editor-core", "editor-ime", "project-files", "project-identity", "project-media", "resources-core",
   "analysis-core", "preview-settings-core", "touch-authoring", "audio-settings-core", "latency-core", "audio-info-core",
   "shortcuts-core", "preferences-core", "editor-preferences", "appearance-core", "intro-audition-core", "cover-canvas",
-  "cover-files-core", "cover-chart-frame", "cover-pv", "video-export-core", "video-export-workbench", "video-export-long",
+  "cover-files-core", "cover-chart-frame", "cover-pv", "video-export-core", "video-export-workbench", "video-export-target", "video-export-long",
   "preview-window", "performance-core", "video-geometry", "creation-workflow", "timeline-playback", "timeline-interaction", "export-preview", "persistence-core"];
 const firefox = ["latency-core", "audio-info-core", "shortcuts-core", "preferences-core", "editor-preferences", "appearance-core",
   "intro-audition-core", "cover-canvas", "cover-files-core", "cover-chart-frame", "cover-pv", "video-export-core",
   "preview-window", "performance-core", "video-geometry", "timeline-playback", "timeline-interaction", "export-preview", "persistence-core"];
-const cases = (browser === "chromium" ? common : firefox).map(name => ({ name, software: false }));
+const cases = (browser === "chromium" ? chromium : firefox).map(name => ({ name, software: false }));
 for (const name of ["intro-audition-core", "cover-pv", "video-export-core", "preview-window", "timeline-interaction", "export-preview"])
   cases.push({ name, software: true });
 function fingerprint() {

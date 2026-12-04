@@ -1,21 +1,43 @@
 import { openDatabase } from "./database.mjs";
+import { randomUuid } from "../renderer/browser-crypto.mjs";
 
 export class ProjectStore {
   constructor(factory = globalThis.indexedDB, name = "miacode.web.projects", onBlocked) {
-    this.database = openDatabase(factory, name, 2, ({ oldVersion, target: request }) => {
-      const summaries = request.result.createObjectStore("summaries", { keyPath: "id" });
-      summaries.createIndex("recent", ["recentFlag", "updatedAt"]);
+    this.database = openDatabase(factory, name, 3, ({ oldVersion, target: request }) => {
+      const summaries = oldVersion < 2
+        ? request.result.createObjectStore("summaries", { keyPath: "id" })
+        : request.transaction.objectStore("summaries");
+      if (oldVersion < 2) summaries.createIndex("recent", ["recentFlag", "updatedAt"]);
       if (!oldVersion) {
         request.result.createObjectStore("projects", { keyPath: "id" });
         return;
       }
-      request.transaction.objectStore("projects").openCursor().onsuccess = ({ target }) => {
+      const projects = request.transaction.objectStore("projects");
+      if (oldVersion === 1) {
+        projects.openCursor().onsuccess = ({ target }) => {
+          const cursor = target.result;
+          if (!cursor) return;
+          summaries.put(projectSummary(cursor.value));
+          cursor.continue();
+        };
+        return;
+      }
+      summaries.openCursor().onsuccess = ({ target }) => {
         const cursor = target.result;
         if (!cursor) return;
-        summaries.put(projectSummary(cursor.value));
-        cursor.continue();
+        const { boundToPath, ...summary } = cursor.value;
+        if (boundToPath && !summary.binding) {
+          projects.get(summary.id).onsuccess = ({ target }) => {
+            cursor.update({ ...summary, binding: projectBinding(target.result?.binding) });
+            cursor.continue();
+          };
+        } else {
+          cursor.continue();
+        }
       };
     }, onBlocked);
+    this.recentReady = this.database.then(() => this.#migrateRecentIdentities());
+    void this.recentReady.catch(() => {});
     this.writes = Promise.resolve();
     this.fileSnapshots = new WeakMap();
   }
@@ -41,29 +63,90 @@ export class ProjectStore {
     const records = await this.transaction("readonly", tx => tx.objectStore("summaries").getAll(), ["summaries"]);
     return records.sort((a, b) => b.updatedAt - a.updatedAt);
   }
-  recent() {
+  async #migrateRecentIdentities() {
+    const groups = [], unassigned = [];
+    for (const record of await this.listSummaries()) {
+      if (!record.binding) continue;
+      if (record.recentProjectId) groups.push(record);
+      else unassigned.push(record);
+    }
+    if (!unassigned.length) return;
+    const assignments = new Map();
+    for (const record of unassigned) {
+      let recentProjectId;
+      for (const group of groups) {
+        if (await sameProject(record.binding, group.binding)) {
+          recentProjectId = group.recentProjectId;
+          break;
+        }
+      }
+      if (!recentProjectId) {
+        recentProjectId = randomUuid();
+        groups.push({ binding: record.binding, recentProjectId });
+      }
+      assignments.set(record.id, recentProjectId);
+    }
+    await this.transaction("readwrite", tx => {
+      const summaries = tx.objectStore("summaries");
+      for (const [id, recentProjectId] of assignments) {
+        summaries.get(id).onsuccess = ({ target }) => {
+          const current = target.result;
+          if (current && !current.recentProjectId) summaries.put({ ...current, recentProjectId });
+        };
+      }
+    }, ["summaries"]);
+  }
+  async matchingProjects(binding) {
+    if (!binding?.fileHandle && !binding?.directoryHandle) return [];
+    await this.recentReady;
+    const records = await this.listSummaries();
+    const matches = await Promise.all(records.map(async record => await sameProject(binding, record.binding) ? record : null));
+    return matches.filter(Boolean);
+  }
+  async findProject(binding) {
+    return (await this.matchingProjects(binding))[0];
+  }
+  async recent() {
+    await this.recentReady;
     return this.transaction("readonly", (tx, setResult) => {
       const records = [];
-      const paths = new Set();
+      const projects = new Set();
       setResult(records);
       const range = IDBKeyRange.bound([1, -Infinity], [1, Infinity]);
       tx.objectStore("summaries").index("recent").openCursor(range, "prev").onsuccess = ({ target }) => {
         const cursor = target.result;
         if (!cursor) return;
-        const path = recentPath(cursor.value);
-        if (!path || !paths.has(path)) records.push(cursor.value);
-        if (path) paths.add(path);
+        const key = recentKey(cursor.value);
+        if (!projects.has(key)) records.push(cursor.value);
+        projects.add(key);
         if (records.length < 10) cursor.continue();
       };
     }, ["summaries"]);
   }
   put(record) {
     const write = this.writes.then(async () => {
+      await this.recentReady;
       const snapshot = await this.snapshotProject(record);
+      const binding = projectBinding(snapshot.binding);
+      const previous = binding && await this.getSummary(record.id);
+      const sameBinding = previous && await sameProject(binding, previous.binding);
+      const moved = previous && !sameBinding;
+      const matches = binding && !sameBinding ? await this.matchingProjects(binding) : [];
+      const recentProjectId = binding ? (sameBinding && previous.recentProjectId)
+        || matches.find(match => match.recentProjectId)?.recentProjectId || randomUuid() : undefined;
       return this.transaction("readwrite", tx => {
         const summaries = tx.objectStore("summaries");
+        for (const match of matches) {
+          if (match.id === snapshot.id || match.recentProjectId === recentProjectId) continue;
+          summaries.get(match.id).onsuccess = ({ target }) => {
+            if (target.result?.updatedAt === match.updatedAt) {
+              summaries.put({ ...target.result, binding: projectBinding(match.binding), recentProjectId });
+            }
+          };
+        }
         summaries.get(record.id).onsuccess = ({ target }) => {
-          summaries.put(projectSummary({ ...snapshot, recent: target.result?.recent ?? snapshot.recent }));
+          const recent = moved ? true : target.result?.recent ?? snapshot.recent;
+          summaries.put(projectSummary({ ...snapshot, recent }, recentProjectId));
         };
         return tx.objectStore("projects").put(snapshot);
       }, ["projects", "summaries"]);
@@ -94,17 +177,17 @@ export class ProjectStore {
       ...(record.coverExport ? { coverExport: { ...record.coverExport, coverFiles } } : {}) };
   }
   removeRecent(id) {
-    const write = this.writes.then(() => this.transaction("readwrite", tx => {
+    const write = this.writes.then(() => this.recentReady).then(() => this.transaction("readwrite", tx => {
       const summaries = tx.objectStore("summaries"), request = summaries.get(id);
       request.onsuccess = () => {
         const record = request.result;
         if (!record) return;
-        const path = recentPath(record);
-        if (!path) { summaries.put({ ...record, recent: false, recentFlag: 0 }); return; }
+        const key = recentKey(record);
+        if (!record.recentProjectId) { summaries.put({ ...record, recent: false, recentFlag: 0 }); return; }
         summaries.openCursor().onsuccess = ({ target }) => {
           const cursor = target.result;
           if (!cursor) return;
-          if (recentPath(cursor.value) === path) cursor.update({ ...cursor.value, recent: false, recentFlag: 0 });
+          if (recentKey(cursor.value) === key) cursor.update({ ...cursor.value, recent: false, recentFlag: 0 });
           cursor.continue();
         };
       };
@@ -120,14 +203,35 @@ export class ProjectStore {
     this.writes = write.catch(() => {});
     return write;
   }
-  async close() { await this.writes; (await this.database).close(); }
+  async close() { await this.writes; await this.recentReady; (await this.database).close(); }
 }
 
-function recentPath({ filePath, boundToPath }) {
-  return boundToPath || filePath?.includes("/") ? filePath : null;
+function recentKey({ id, recentProjectId }) {
+  return recentProjectId ?? id;
 }
 
-function projectSummary({ id, title, filePath, binding, updatedAt, recent, dirty }) {
-  const boundToPath = Boolean(binding && !binding.download);
-  return { id, title, filePath, boundToPath, updatedAt: updatedAt ?? 0, recent, dirty, recentFlag: recent === false ? 0 : 1 };
+function projectBinding(binding) {
+  if (!binding || binding.download || !binding.fileHandle && !binding.directoryHandle) return undefined;
+  const { filePath, fileHandle, directoryHandle } = binding;
+  return { filePath, fileHandle, directoryHandle };
+}
+
+async function sameProject(binding, saved) {
+  if (!saved) return false;
+  try {
+    if (binding.fileHandle?.isSameEntry && saved.fileHandle) return await binding.fileHandle.isSameEntry(saved.fileHandle);
+    if (!binding.directoryHandle?.isSameEntry || !saved.directoryHandle) return false;
+    const relative = path => path?.slice(path.indexOf("/") + 1);
+    return Boolean(binding.filePath && saved.filePath && relative(binding.filePath) === relative(saved.filePath)
+      && await binding.directoryHandle.isSameEntry(saved.directoryHandle));
+  } catch (error) {
+    // A stale or malformed stored handle cannot identify this project.
+    if (error instanceof TypeError || error instanceof DOMException) return false;
+    throw error;
+  }
+}
+
+function projectSummary({ id, title, filePath, binding, updatedAt, recent, dirty }, recentProjectId) {
+  return { id, title, filePath, binding: projectBinding(binding), recentProjectId,
+    updatedAt: updatedAt ?? 0, recent, dirty, recentFlag: recent === false ? 0 : 1 };
 }

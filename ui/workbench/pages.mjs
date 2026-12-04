@@ -20,7 +20,10 @@ export function createPage(key, { viewState, documentSession, command, nativeCov
   const action = (id, args) => command(id, args);
   if (key === "welcome") {
     page.className = "welcome";
-    const recent = documentSession.recentDocuments || [];
+    const recent = (documentSession.recentDocuments || []).slice(0, 8);
+    const recentTime = new Intl.DateTimeFormat(prefs.languageToken === "system" ? undefined : prefs.languageToken, {
+      month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
     page.append(h("div", { className: "welcome-column" },
       h("h1", { className: "welcome-title" }, "MiaCode"),
       h("div", { className: "action-row welcome-actions" },
@@ -28,9 +31,12 @@ export function createPage(key, { viewState, documentSession, command, nativeCov
         button("打开", () => action("file.open"), { className: "welcome-open", title: "打开谱面文件夹", "aria-label": "打开谱面文件夹" })),
       h("hr"), h("h2", {}, "最近打开"),
       h("div", { className: "recent-documents" }, recent.length
-        ? recent.slice(0, 8).map(item => h("div", { className: "recent-document" },
+        ? recent.map(item => h("div", { className: "recent-document" },
           button(item.label, () => action("file.openRecent", { id: item.id, path: item.path, fromWelcome: true }), { className: "recent-open" }),
-          h("span", { className: "recent-path" }, item.path),
+          h("span", { className: "recent-path" },
+            h("span", { className: "recent-path-text" }, item.path),
+            item.updatedAt && recent.some(other => other !== item && other.path === item.path)
+              ? h("time", { datetime: new Date(item.updatedAt).toISOString() }, ` · ${recentTime.format(item.updatedAt)}`) : null),
           button("删除", () => action("file.removeRecent", { id: item.id, path: item.path }), { symbol: "remove", className: "chrome recent-remove", iconOnly: true })))
         : h("p", { className: "recent-empty" }, "暂无最近文档"))));
     return page;
