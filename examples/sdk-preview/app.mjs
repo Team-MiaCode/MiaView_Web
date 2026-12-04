@@ -1,6 +1,7 @@
 import { createPreview } from "../../sdk/index.mjs";
 import { inspectChartFolder } from "../../services/chart-folder.mjs";
 import { resolveChartMedia } from "../../services/chart-resources.mjs";
+import { DEMO_CHART } from "../../services/demo-chart.mjs";
 
 const element = id => document.getElementById(id);
 const status = text => { element("status").textContent = text; };
@@ -9,6 +10,10 @@ const project = element("project");
 const difficulty = element("difficulty");
 const media = element("media");
 const canvasAspect = element("canvas-aspect");
+const copyButton = element("copy-example");
+const copyStatus = element("copy-status");
+const exampleCode = element("example-code");
+const propertiesLink = document.querySelector('a[href="#properties"]');
 const canvasHeight = 1080;
 let canvasWidth = 1080;
 canvasAspect.value = String(canvasWidth);
@@ -21,6 +26,8 @@ const preview = createPreview(element("preview"), {
 });
 let projects = [];
 let loaded = false;
+let currentTitle = "";
+let copyTimer;
 
 function enableChartControls() {
   difficulty.disabled = media.disabled = !loaded;
@@ -54,8 +61,15 @@ async function load({ chart, path, files }) {
       ...("cover" in resources ? { cover: resources.cover } : {}),
     });
   }
-  status(info.title || chart.maidata.name);
+  currentTitle = info.title || chart.maidata.name || "已载入谱面";
+  status(currentTitle);
 }
+
+element("example-chart").addEventListener("click", () => {
+  projects = [];
+  element("project-row").hidden = true;
+  void run(() => load({ chart: { maidata: DEMO_CHART } }));
+}, { signal });
 
 element("folder").addEventListener("change", event => {
   const files = Array.from(event.target.files);
@@ -89,6 +103,7 @@ difficulty.addEventListener("change", () => {
   void run(async () => {
     try {
       await preview.selectDifficulty(Number(difficulty.value));
+      if (currentTitle) status(currentTitle);
     } finally {
       difficulty.value = String((await preview.getState()).difficultyId);
     }
@@ -100,6 +115,7 @@ canvasAspect.addEventListener("change", () => {
     try {
       const resolution = await preview.setCanvasSize({ width: Number(canvasAspect.value), height: canvasHeight });
       canvasWidth = resolution.width;
+      if (currentTitle) status(currentTitle);
     } finally {
       canvasAspect.value = String(canvasWidth);
     }
@@ -118,6 +134,33 @@ for (const kind of ["audio", "cover", "video"]) {
   }, { signal });
 }
 
+if (propertiesLink) {
+  propertiesLink.addEventListener("click", event => {
+    event.preventDefault();
+    element("properties")?.scrollIntoView();
+    history.replaceState(null, "", new URL("#properties", location.href));
+  }, { signal });
+}
+
+if (copyButton && exampleCode) {
+  copyButton.addEventListener("click", async () => {
+    clearTimeout(copyTimer);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(exampleCode.textContent ?? "");
+      if (signal.aborted) return;
+      copyButton.textContent = "已复制";
+      if (copyStatus) copyStatus.textContent = "已复制到剪贴板";
+      copyTimer = setTimeout(() => {
+        copyButton.textContent = "复制代码";
+        if (copyStatus) copyStatus.textContent = "";
+      }, 1500);
+    } catch {
+      if (!signal.aborted && copyStatus) copyStatus.textContent = "请手动选择复制";
+    }
+  }, { signal });
+}
+
 preview.on("progress", ({ stage }) => status(stage));
 void preview.ready.then(() => {
   sources.disabled = false;
@@ -127,6 +170,7 @@ void preview.ready.then(() => {
 });
 window.addEventListener("pagehide", event => {
   if (event.persisted) return;
+  clearTimeout(copyTimer);
   lifetime.abort();
   preview.destroy();
 }, { signal });

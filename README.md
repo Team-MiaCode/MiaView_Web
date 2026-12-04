@@ -1,23 +1,26 @@
-# MiaView Web 预览 SDK
+# MiaView Web 播放器 SDK
 
-- [预览测试接入版](https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html)
+- [播放器 SDK 接入站](https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html)
 - [完整版编辑器](https://team-miacode.github.io/MiaView_Web/feature/editor/)
+- [线上部署记录](https://team-miacode.github.io/MiaView_Web/deployment.json)
 
-## 预览测试站
+## 接入演示站
 
-左侧选择谱面文件夹、谱面文件、音乐、封面和 PV，右侧通过 `createPreview()` 挂载播放器。测试页按 SDK 默认的 741∶865 显示预览面板。浏览器读取本地文件。[测试页源码](examples/sdk-preview/index.html)
+接入页保留左侧「谱面与媒体」操作栏与右侧 `createPreview()` 播放器容器，并在页面下方提供完整的「SDK 属性名称与作用」参考表与可复制的最小接入示例。源码位于 [examples/sdk-preview/index.html](examples/sdk-preview/index.html)。
 
-左侧「画面比例」对应视频导出的 1:1、4:3、16:9 画幅，通过 `setCanvasSize()` 切换右侧画布。
+- **谱面载入**：点击「载入示例谱面」直接试播内置谱面，或打开本地 `maidata.txt` / 含谱面与媒体的文件夹；多工程目录支持切换谱面。
+- **控制与替换**：支持切换 1–7 难度与 `1:1`（1080×1080）、`4:3`（1440×1080）、`16:9`（1920×1080）画幅，并可随时替换本地音乐、封面与 PV。
+- **属性参考**：下方集中列出初始化选项、谱面与远程资源字段、媒体/播放/性能控制属性、可折叠的渲染设置表以及常用方法与事件。
 
-![预览 SDK 测试页，左侧选择谱面和媒体，右侧显示播放器](.assets/sdk-preview-demo.png)
+![MiaView Web 播放器 SDK 接入站，左侧为谱面与媒体操作栏，右侧为播放器，下方为属性名称与作用表](.assets/sdk-preview-demo.png)
 
-从 [SDK release 构建列表](https://github.com/Team-MiaCode/MiaView_Web/actions/workflows/web.yml)下载 `miaview-sdk-preview-demo`，解压后启动本地测试站：
+从 [SDK release 构建列表](https://github.com/Team-MiaCode/MiaView_Web/actions/workflows/web.yml)下载 `miaview-sdk-preview-demo`，解压后在输出目录运行本地测试服务：
 
 ```sh
 python examples/sdk-preview/serve.py
 ```
 
-服务启动后访问终端显示的地址。部署到静态站点时，上传整个输出目录，测试页路径为 `examples/sdk-preview/index.html`。
+服务启动后访问 `http://127.0.0.1:3031/`（同时兼容 `http://127.0.0.1:3031/examples/sdk-preview/index.html`）。部署到静态站点时，上传整个输出目录即可。
 
 ## 接入须知
 
@@ -38,9 +41,9 @@ python examples/sdk-preview/serve.py
 
 ### 开发与构建
 
-[`sdk-source.json`](sdk-source.json) 记录 SDK 发布使用的源码提交。[构建流程](.github/workflows/web.yml)检出该提交，验证运行时并生成独立预览包和测试站。在线测试页与完整编辑器共用同批发布的运行资源。共享 SDK 和编辑器的开发工作见 [`feature/web-editor-migration`](https://github.com/Team-MiaCode/MiaView_Web/tree/feature/web-editor-migration)。
+[`sdk-source.json`](sdk-source.json) 记录 SDK 发布使用的源码提交。[构建流程](.github/workflows/web.yml)检出该提交，验证运行时并生成独立预览包和测试站。在线接入站与完整编辑器共用同批发布的运行资源。共享 SDK 和编辑器的开发工作见 [`feature/web-editor-migration`](https://github.com/Team-MiaCode/MiaView_Web/tree/feature/web-editor-migration)。
 
-修改测试页后，使用解压的 `miaview-preview-standalone` 重新生成本地测试站：
+修改接入页后，使用解压的 `miaview-preview-standalone` 重新生成本地测试站：
 
 ```sh
 npm run build:sdk-preview-demo -- build-devtools/miaview-preview-standalone
@@ -48,7 +51,7 @@ cd build-devtools/sdk-preview-demo
 python examples/sdk-preview/serve.py
 ```
 
-## 调用属性
+## 快速接入示例
 
 ```html
 <div id="chart-preview" style="width: 100%; height: 520px"></div>
@@ -88,36 +91,69 @@ python examples/sdk-preview/serve.py
 </script>
 ```
 
-| 创建属性 | 默认值 | 用法 |
+## SDK 属性名称与作用
+
+### 1. `createPreview(container, options)`
+
+| 属性名称 | 类型与默认值 | 作用 |
 | --- | --- | --- |
-| `layout` | `"intrinsic"` | `"fit"` 让 iframe 填满宿主容器，宿主需提供高度。 |
-| `panelLayout` | `"proportional"` | 完整面板默认按 741∶865 布局。`"fill"` 填满 iframe，配合 `layout: "fit"` 可分别指定容器宽和高。 |
-| `resolution` | `1920×1080` | 初始画布尺寸，支持 16∶9 或 1∶1，单边为 1 至 4096 的整数。 |
-| `controls` | `true` | 显示完整播放器。`false` 提供画面，宿主可用 SDK 组装控制区。 |
-| `theme` | `"dark"` | 另有 `"light"`、`"legacy"`、`"legacy_light"`。 |
-| `maxFps` | `"unlimited"` | 播放画布帧率上限，可设为不小于 30 的整数。 |
-| `preferencesKey` | 省略 | 指定渲染器来源下的本地存储键，用于保存面板设置。 |
-| `diagnostics` | `true` | 控制诊断上报，纯静态部署设为 `false`。 |
-| `rendererUrl` | SDK 相对路径 `../renderer/index.html` | 指定播放器 iframe 的地址。 |
-| `allow` | `"autoplay; fullscreen"` | 指定 iframe 的权限策略。 |
-| `sandbox` | `"allow-scripts allow-same-origin"` | 指定 iframe 的 sandbox 属性。 |
-| `audioContextOwner` | `"renderer"` | 音频上下文归属。`"opener"` 用于同源的独立预览窗口。 |
-| `pvTimeoutMs` | `30000` | PV 加载与首帧准备时限，单位毫秒，支持 `"unlimited"`。 |
-| `timeoutMs` | `120000` | 初始化和命令时限，单位毫秒。 |
+| `resolution` | `{ width, height }`，默认 `1920 × 1080` | 设置初始画布尺寸，支持 16∶9 或 1∶1，单边最多 4096 像素。挂载后可通过 `setCanvasSize()` 切换画幅。 |
+| `layout` | `"intrinsic" \| "fit"`，默认 `"intrinsic"` | 按画布比例计算高度，或填满宿主为容器指定的高度。 |
+| `panelLayout` | `"proportional" \| "fill"`，默认 `"proportional"` | 让控制面板按 741∶865 比例显示，或填满 iframe。 |
+| `controls` | `boolean`，默认 `true` | 显示内置播放面板。设为 `false` 时由宿主自己的按钮控制播放器。 |
+| `theme` | `"dark" \| "light" \| "legacy" \| "legacy_light"`，默认 `"dark"` | 设置播放器初始主题；挂载后也可通过 `setTheme()` 切换。 |
+| `maxFps` | `整数 ≥ 30 \| "unlimited"`，默认 `"unlimited"` | 限制渲染帧率，或跟随浏览器刷新节奏。 |
+| `pvTimeoutMs` | `整数 ≥ 10000 \| "unlimited"`，默认 `30000` | 限制 PV 下载、完整性校验和首帧准备的时间（毫秒）。 |
+| `timeoutMs` | `正数`，默认 `120000` | 设置启动和命令的基本超时（毫秒）；加载与切换难度会在其基础上叠加 `pvTimeoutMs`（`pvTimeoutMs: "unlimited"` 时不设加载命令超时）。 |
+| `rendererUrl` | `string`，默认相对 `sdk/index.mjs` 解析为 `../renderer/index.html` | 指定播放器 iframe 的 HTTP(S) 地址。 |
+| `preferencesKey` | `非空 string`，可选 | 以该键在播放器来源下的 `localStorage` 保存面板设置。 |
+| `diagnostics` | `boolean`，默认 `true` | 控制初始化和播放诊断报告。纯静态部署应设为 `false`。 |
+| `allow` | `string`，默认 `"autoplay; fullscreen"` | 配置 iframe 的权限策略。 |
+| `sandbox` | `string`，默认 `"allow-scripts allow-same-origin"` | 配置 iframe 的沙箱能力。 |
+| `audioContextOwner` | `"renderer" \| "opener"`，默认 `"renderer"` | 选择音频上下文归属。`"opener"` 用于同源的分离预览窗口。 |
 
-### 谱面、媒体与播放
+### 2. `preview.load(chart)`
 
-| 接口 | 用法 |
-| --- | --- |
-| `ready` | 等待播放器初始化。 |
-| `load({ maidata, audio, cover, video, difficulty })` | `maidata` 接受谱面正文、Blob 或 `{ url }`。媒体可省略，也可传 Blob、URL 字符串或 `{ url }`。`difficulty` 使用谱面已有编号，范围为 1 至 7。返回标题、当前难度、难度列表和时长。 |
-| `selectDifficulty(id)` | 切换已加载谱面的难度。 |
-| `play()`、`pause()`、`restart()`、`seek(second)` | 控制播放，跳转位置以秒为单位。 |
-| `setResources({ audio, cover, video })` | 替换指定素材，传 `null` 移除对应素材。 |
-| `setCanvasSize({ width, height })` | 运行中调整画布分辨率，宽高为 1 至 4096 的整数。面板布局由宿主 CSS 和 `panelLayout` 决定。 |
-| `setSettings(options)`、`setMediaSettings({ hidePv })` | 更新画面设置或切换 PV 显示。 |
-| `setPlayback({ rate })`、`getState()` | 设置播放倍率，或获取当前状态。 |
-| `on(type, listener)` | 订阅 `progress`、`loaded`、`playing`、`paused`、`ended`、`error` 等事件，返回取消订阅函数。 |
-| `destroy()` | 卸载播放器并释放实例资源。 |
+| 属性名称 | 类型与默认值 | 作用 |
+| --- | --- | --- |
+| `maidata` | `谱面正文 \| File / Blob \| UrlResource`，必填 | 提供谱面数据。普通字符串会按谱面正文解析，远程谱面请传 `{ url }`。 |
+| `audio` | `URL \| File / Blob \| UrlResource`，可选 | 提供播放时的音乐。 |
+| `cover` | `URL \| File / Blob \| UrlResource`，可选 | 提供封面或静态背景图。 |
+| `video` | `URL \| File / Blob \| UrlResource`，可选 | 提供随谱面播放的 PV。 |
+| `difficulty` | `1–7 整数 \| null`，可选 | 指定初始难度 ID；缺省按谱面默认难度加载。 |
+| `filePath` | `string`，可选 | 提供谱面文件路径，用于识别所属目录与文档标识。 |
 
-完整类型见 SDK 包中的 `sdk/index.d.mts`。另有[宿主接入说明](docs/PREVIEW_SDK_INTEGRATION_ZH.md)与 [React 示例](examples/react-preview.jsx)。
+### 3. `UrlResource`（远程资源对象，用于 `maidata` / `audio` / `cover` / `video`）
+
+| 属性名称 | 类型与默认值 | 作用 |
+| --- | --- | --- |
+| `url` | `string`，必填 | 资源 HTTP(S) 地址，不可包含内嵌凭据。 |
+| `contentType` | `string`，可选 | 显式指定资源 MIME 类型。 |
+| `byteSize` | `正整数`，可选 | 远程资源字节长度，须与 `sha256` 同时传入以启用完整性校验。 |
+| `sha256` | `64 位十六进制 string`，可选 | 远程资源 SHA-256 摘要，须与 `byteSize` 同时传入。 |
+
+### 4. `preview.setResources()` / `setPlayback()` / `setMediaSettings()` / `setPerformance()`
+
+| 属性名称 | 类型与默认值 | 作用 |
+| --- | --- | --- |
+| `audio` | `URL \| File / Blob \| UrlResource \| null`，可选 | `setResources()` 字段，动态替换当前音乐；传 `null` 可移除音乐。 |
+| `cover` | `URL \| File / Blob \| UrlResource \| null`，可选 | `setResources()` 字段，动态替换封面或背景图；传 `null` 可移除封面。 |
+| `video` | `URL \| File / Blob \| UrlResource \| null`，可选 | `setResources()` 字段，动态替换当前 PV；传 `null` 可移除 PV。 |
+| `rate` | `0.25–2 数值`，默认 `1` | `setPlayback()` 字段，设置播放倍速。 |
+| `rangePlaybackEnabled` | `boolean`，默认 `false` | `setPlayback()` 字段，启用或关闭区间循环播放。 |
+| `exportStartSeconds` | `非负数（秒）`，默认 `0` | `setPlayback()` 字段，区间播放起始时间。 |
+| `exportEndSeconds` | `非负数（秒）`，默认 `0` | `setPlayback()` 字段，区间播放结束时间；启用区间播放时须大于起始时间且不超过谱面时长。 |
+| `hidePv` | `boolean`，默认 `false` | `setMediaSettings()` 字段，控制是否隐藏 PV 背景。 |
+| `canvasFrameRateMode` | `0 \| 1 \| 2 \| 3`，默认 `1` | `setPerformance()` 字段，画布帧率档位（`0`=30、`1`=60、`2`=120、`3`=不限）。 |
+| `stageMediaFrameRateMode` | `0 \| 1 \| 2 \| 3`，默认 `1` | `setPerformance()` 字段，舞台媒体帧率档位（`0`=30、`1`=60、`2`=120、`3`=不限）。 |
+| `videoDecodePrefersSoftware` | `boolean`，默认 `false` | `setPerformance()` 字段，是否优先使用软件解码 PV。 |
+
+### 5. `preview.setSettings()` 常用显示与渲染属性及实例方法
+
+| 类别 | 常用属性 / 接口 | 说明 |
+| --- | --- | --- |
+| 显示与渲染（`setSettings`） | `previewMode`、`noteSkin`、`tapFlowSpeed`、`touchFlowSpeed`、`outerBrightness`、`innerBrightness`、`fireworkBrightness`、`fireworkStyle`、`earlierSlideOnTop`、`layoutSquareScale`、`scaleMode`、`smoothBrightness`、`showTimestamp`、`showChartInfoHud`、`showObjectStatsHud`、`showDebugInfo`、`centerDisplay`、`outlineIndex`、`tapJudgeTextDistance`、`skinJudgeEffectIndex`、`judgeEffectTap` / `Slide` / `Break` / `Touch`、`showSlideTracks`、`showJudgeMarkers`、`showTouchTrail`、`skinDirectoryName`、`customOutlineFileName`、`hudFontPaths` | 对应渲染模式、皮肤、流速、背景亮度、烟花、HUD 显隐、判定线与自定义素材路径；详见接入页折叠表格。 |
+| 实例方法 | `ready`、`load()`、`selectDifficulty(id)`、`play()`、`pause()`、`restart()`、`seek(second)`、`setCanvasSize({ width, height })`、`setResources()`、`setSettings()`、`setTheme()`、`setPlayback()`、`setMediaSettings()`、`setPerformance()`、`getState()`、`on(type, listener)`、`destroy()` | 控制加载、播放、画幅、参数更新与销毁。 |
+| 实例事件 | `ready`、`progress`、`loaded`、`playing`、`paused`、`ended`、`seeked`、`timeupdate`、`settingsChanged`、`playbackChanged`、`error`、`performance` | 订阅初始化、加载进度、播放状态、时间推进与性能采样。 |
+
+完整 TypeScript 类型见 SDK 包中的 `sdk/index.d.mts`。另有[宿主接入说明](docs/PREVIEW_SDK_INTEGRATION_ZH.md)、[React 示例](examples/react-preview.jsx)与[网站资源适配器](examples/chart-website-adapter.mjs)。

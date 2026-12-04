@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -22,6 +22,11 @@ mkdirSync(resolve(output, "examples"), { recursive: true });
 for (const directory of runtimeDirectories)
   cpSync(resolve(sdk, directory), resolve(output, directory), { recursive: true });
 cpSync(resolve(root, example), resolve(output, example), { recursive: true });
+const home = readFileSync(resolve(root, example, "index.html"), "utf8")
+  .replaceAll('="../../', '="./')
+  .replace('href="./page.css"', 'href="./examples/sdk-preview/page.css"')
+  .replace('src="./app.mjs"', 'src="./examples/sdk-preview/app.mjs"');
+writeFileSync(resolve(output, "index.html"), home);
 for (const file of ["react-preview.jsx", "chart-website-adapter.mjs"])
   copyFileSync(resolve(root, "examples", file), resolve(output, "examples", file));
 copyFileSync(resolve(root, example, "README.md"), resolve(output, "README.md"));

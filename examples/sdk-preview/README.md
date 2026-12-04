@@ -1,17 +1,5 @@
-# 预览 SDK 接入测试
+# 播放器 SDK 接入网站
 
-左侧打开谱面文件夹或单独选择谱面、音乐、封面和 PV。右侧播放器由 `createPreview()` 挂载。文件由浏览器读取，播放控制和设置位于播放器内。
+本页随纯播放器 SDK demo 打包。左侧可载入内置示例谱面、打开本地谱面或文件夹、切换难度与画幅并替换媒体，右侧由 `createPreview()` 挂载播放器。页面下方列出完整属性名称与作用表，包括 `createPreview()` 初始化选项、`load()` 谱面与 `UrlResource` 远程资源输入、`setResources()` / `setPlayback()` / `setMediaSettings()` / `setPerformance()` 控制属性，以及可折叠展开的 `setSettings()` 显示与渲染属性、常用方法事件和可复制的最小接入示例。
 
-测试页使用 `layout: "fit"` 和 SDK 默认的 `panelLayout: "proportional"`，播放器面板按 741∶865 显示。
-
-左侧「画面比例」通过 `setCanvasSize()` 切换与视频导出对应的 1:1、4:3、16:9 画布，三种尺寸均为 1080 像素高。
-
-下载并解压 `miaview-sdk-preview-demo`。修改示例后，可在发布分支运行 `npm run build:sdk-preview-demo -- build-devtools/miaview-preview-standalone`，从解压的 SDK 包生成 `build-devtools/sdk-preview-demo/`。将整个测试站目录复制到静态服务器，访问目录下的 `examples/sdk-preview/`。
-
-在构建输出目录中，可使用 Python 启动本地静态服务：
-
-```sh
-python examples/sdk-preview/serve.py
-```
-
-打开 [本地独立测试页](http://127.0.0.1:3031/examples/sdk-preview/)。
+构建后以 HTTP 托管整个输出目录，访问站点根路径即可。输出目录内可运行 `python examples/sdk-preview/serve.py`，本地入口为 `http://127.0.0.1:3031/`。
