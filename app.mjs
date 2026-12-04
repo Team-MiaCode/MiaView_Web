@@ -1265,7 +1265,13 @@ export function createWorkbench(container, options = {}) {
         if (!isCurrent()) return;
         applyDocument(restored.document);
         viewState.openEditorTabs = [...record.editorState.openEditorTabs];
-        viewState.openEditor(record.editorState.activeEditorKey);
+        if (args.fromWelcome) {
+          if (!viewState.openEditorTabs.includes("welcome")) viewState.openEditorTabs.unshift("welcome");
+          const difficulty = restored.document.activeDifficultyId;
+          viewState.openEditor(difficulty ? `difficulty:${difficulty}` : "metadata");
+        } else {
+          viewState.openEditor(record.editorState.activeEditorKey);
+        }
       }
       await flushRecovery();
       return;

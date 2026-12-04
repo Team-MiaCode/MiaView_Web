@@ -29,7 +29,7 @@ export function createPage(key, { viewState, documentSession, command, nativeCov
       h("hr"), h("h2", {}, "最近打开"),
       h("div", { className: "recent-documents" }, recent.length
         ? recent.slice(0, 8).map(item => h("div", { className: "recent-document" },
-          button(item.label, () => action("file.openRecent", { id: item.id, path: item.path }), { className: "recent-open" }),
+          button(item.label, () => action("file.openRecent", { id: item.id, path: item.path, fromWelcome: true }), { className: "recent-open" }),
           h("span", { className: "recent-path" }, item.path),
           button("删除", () => action("file.removeRecent", { id: item.id, path: item.path }), { symbol: "remove", className: "chrome recent-remove", iconOnly: true })))
         : h("p", { className: "recent-empty" }, "暂无最近文档"))));

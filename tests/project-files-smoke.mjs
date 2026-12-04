@@ -74,12 +74,25 @@ try {
   await command("file.saveAs");
   assert.equal((await getDocument()).dirty, true); assert.equal(await diskText(), savedText);
   await page.evaluate(() => document.getElementById("workbench").editor.viewState.setPreference("autoRestoreLastSessionFile", false));
+  await command("page.open", { key: "welcome" });
+  await command("file.flushRecovery");
   await page.reload();
   await page.locator(".recent-open").first().waitFor();
-  await page.evaluate(() => document.getElementById("workbench").editor.ready);
+  await page.evaluate(async () => {
+    const { ready, workbench } = document.getElementById("workbench").editor;
+    await ready;
+    workbench.addEventListener("command", event => { window.reopening = event.detail.result; }, { once: true });
+  });
   await page.locator(".recent-open").first().click();
-  await page.waitForFunction(() => document.getElementById("workbench").editor.workbench.documentSession.chartText === "(120){4}4,5,E");
+  const navigation = await page.evaluate(async () => {
+    await window.reopening;
+    const { activeEditorKey, openEditorTabs } = document.getElementById("workbench").editor.viewState;
+    return { activeEditorKey, openEditorTabs };
+  });
+  assert.equal(navigation.activeEditorKey, "difficulty:5");
+  assert.ok(navigation.openEditorTabs.includes("welcome"));
   const recovered = await getDocument();
+  assert.equal(recovered.chartText, "(120){4}4,5,E");
   assert.equal(recovered.dirty, true); assert.deepEqual(recovered.dirtyDifficultyIds, [5]);
   assert.equal(recovered.metadataTitle, "字段修改");
   const inventory = await page.evaluate(() => [...document.getElementById("workbench").editor.workbench.documentSession.folderFiles.keys()]);
