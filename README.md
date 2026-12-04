@@ -23,7 +23,7 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器与实时预览系统，�
 
 ## 下载与部署
 
-在 [Web preview 构建列表](https://github.com/Team-MiaCode/MiaView_Web/actions/workflows/web.yml?query=branch%3Afeature%2Fweb-editor-migration) 选择目标提交的成功运行，在 **Artifacts** 中下载（构建产物保留 14 天）：
+在 [Web preview 构建列表](https://github.com/Team-MiaCode/MiaView_Web/actions/workflows/web.yml?query=branch%3AWebEditorDev) 选择目标提交的成功运行，在 **Artifacts** 中下载（构建产物保留 14 天）：
 
 | 产物 | 用途 |
 | --- | --- |
@@ -66,7 +66,7 @@ TypeScript 类型声明与入口文件同名，纯静态部署使用 `diagnostic
 使用 Git 和 Node.js 22+ 检出分支及固定的 MiaCode 子模块：
 
 ```sh
-git clone --branch feature/web-editor-migration --recurse-submodules https://github.com/Team-MiaCode/MiaView_Web.git
+git clone --branch WebEditorDev --recurse-submodules https://github.com/Team-MiaCode/MiaView_Web.git
 cd MiaView_Web
 npm run runtime:fetch -- https://team-miacode.github.io/MiaView_Web/feature/renderer/
 npm run check:source

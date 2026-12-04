@@ -276,15 +276,15 @@ jobs:
     needs: source-checks
     if: >-
       github.event_name != 'pull_request' && !inputs.editor_run_id &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/web-editor-migration') &&
-      !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/web-editor-migration' && inputs.main_run_id != '')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev') &&
+      !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/WebEditorDev' && inputs.main_run_id != '')
     runs-on: ubuntu-24.04
     env:
       MIACODE_BUILD_DIR: ${{ github.workspace }}/build-devtools
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref == 'refs/heads/main' && 'feature/web-editor-migration' || 'main' }}
+          ref: ${{ github.ref == 'refs/heads/main' && 'WebEditorDev' || 'main' }}
           submodules: true
       - uses: actions/setup-node@v4
         with:
@@ -320,7 +320,7 @@ jobs:
 
   reuse-main-pages:
     needs: source-checks
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/web-editor-migration' && !inputs.editor_run_id && inputs.main_run_id != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/WebEditorDev' && !inputs.editor_run_id && inputs.main_run_id != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -364,7 +364,7 @@ jobs:
     needs: [build-preview, build-alternate-pages, reuse-main-pages]
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/web-editor-migration') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev') &&
       needs.build-preview.result == 'success' &&
       (needs.build-alternate-pages.result == 'success' || needs.reuse-main-pages.result == 'success')
     runs-on: ubuntu-24.04
@@ -420,10 +420,10 @@ jobs:
             const run_id = Number(process.env.EDITOR_RUN_ID);
             if (!Number.isSafeInteger(run_id) || run_id <= 0) throw new Error('Invalid editor run ID');
             const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id });
-            if (run.path !== '.github/workflows/web.yml' || run.head_branch !== 'feature/web-editor-migration' ||
+            if (run.path !== '.github/workflows/web.yml' || run.head_branch !== 'WebEditorDev' ||
                 !['push', 'workflow_dispatch'].includes(run.event) || run.status !== 'completed' ||
                 run.head_repository?.full_name !== context.payload.repository.full_name)
-              throw new Error('Expected a completed Web preview run from feature/web-editor-migration');
+              throw new Error('Expected a completed Web preview run from WebEditorDev');
             if (run.conclusion !== 'success') {
               if (process.env.ALLOW_FIREFOX_CRASH !== 'true' || run.conclusion !== 'failure')
                 throw new Error('Editor validation must succeed before publication');
@@ -498,7 +498,7 @@ jobs:
     needs: [prepare-pages, prepare-verified-pages, ui-acceptance, functional-acceptance]
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/web-editor-migration' ||
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev' ||
       (github.event_name == 'workflow_dispatch' && inputs.editor_run_id != '')) &&
       (needs.prepare-verified-pages.result == 'success' ||
       (needs.prepare-pages.result == 'success' && needs.ui-acceptance.result == 'success' && needs.functional-acceptance.result == 'success'))

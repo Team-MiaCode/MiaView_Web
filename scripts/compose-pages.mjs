@@ -25,9 +25,9 @@ writeFileSync(resolve(demoEntry, "index.html"), html.replace("<head>", `<head>\n
 writeFileSync(resolve(output, ".nojekyll"), "");
 writeFileSync(resolve(output, "deployment.json"), JSON.stringify({
   main: { branch: "main", commit: process.env.MAIN_SHA, path: "/" },
-  feature: { branch: "feature/web-editor-migration", commit: process.env.FEATURE_SHA, path: "/feature/" },
+  feature: { branch: "WebEditorDev", commit: process.env.FEATURE_SHA, path: "/feature/" },
   sdkPreview: {
-    branch: "feature/web-editor-migration",
+    branch: "WebEditorDev",
     commit: process.env.FEATURE_SHA,
     runtimeCommit: process.env.FEATURE_SHA,
     path: `/feature/${demoPath}/`,

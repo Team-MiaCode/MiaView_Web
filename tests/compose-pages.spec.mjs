@@ -52,7 +52,7 @@ test("compose-pages uses feature examples/sdk-preview and retains legacy compati
     assert.ok(legacyHtml.includes('<base href="../../../feature/examples/sdk-preview/">'));
     const manifest = JSON.parse(readFileSync(join(output, "deployment.json"), "utf8"));
     assert.deepEqual(manifest.sdkPreview, {
-      branch: "feature/web-editor-migration",
+      branch: "WebEditorDev",
       commit: featureSha,
       runtimeCommit: featureSha,
       path: "/feature/examples/sdk-preview/",
