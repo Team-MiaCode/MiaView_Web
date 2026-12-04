@@ -25,6 +25,8 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器。工作台包含谱面�
 | `miaview-pages` | 部署包含工作台、独立预览和 SDK 示例的完整静态站 |
 | `miaview-editor` | 独立运行或嵌入编辑器，包含编辑器 SDK 和预览 SDK |
 | `miaview-preview-standalone` | 独立运行或嵌入播放器，包含预览 SDK |
+| `miaview-preview-static` | 预压缩后的独立播放器静态包（用于静态托管） |
+| `miaview-sdk-preview-demo` | 播放器 SDK 接入演示站，包含根入口 `index.html`、示例谱面与 SDK 属性表 |
 | `miaview-preview` | 获取与源码提交对应的 `renderer/`，用于本地开发，也包含工作台和配套 SDK 目录 |
 
 静态部署时保留解压后的目录结构。支持 HTTP、HTTPS、localhost 和局域网地址，静态服务器为 `.mjs` 返回 JavaScript MIME 类型，为 `.wasm` 返回 `application/wasm`。浏览器需支持 WebAssembly、WebGL 2 和 WebAudio。文件系统授权、剪贴板和视频编码能力遵循浏览器的安全上下文要求。GitHub Pages 的 [部署记录](https://team-miacode.github.io/MiaView_Web/deployment.json) 提供各入口对应的提交号。
@@ -32,7 +34,7 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器。工作台包含谱面�
 ## SDK 接入
 
 - **编辑器**使用 `sdk/editor.mjs` 中的 `createEditor()`。将 `miaview-editor` 解压后的目录部署到静态前缀，例如下例的 `./miaview/`。编辑器 iframe 会加载目录根部的工作台代码。
-- **预览播放器**使用 `sdk/index.mjs` 中的 `createPreview()`。从同一份 `miaview-preview-standalone` 部署 `sdk/`、`renderer/`、`ui/` 和 `services/`。
+- **预览播放器**使用 `sdk/index.mjs` 中的 `createPreview()`。从同一份 `miaview-preview-standalone` 部署 `sdk/`、`renderer/`、`ui/` 和 `services/`。内置接入演示页源码位于 [examples/sdk-preview/index.html](examples/sdk-preview/index.html)，执行 `npm run build:sdk-preview-demo` 后会在输出根目录同时生成 `index.html`。
 
 TypeScript 类型声明与入口文件同名。纯静态部署使用 `diagnostics: false`。跨域接入时，静态服务器需允许宿主加载模块，渲染器页面需允许宿主嵌入，媒体服务器需允许渲染器来源读取资源。
 

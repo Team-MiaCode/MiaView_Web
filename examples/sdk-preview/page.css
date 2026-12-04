@@ -1,0 +1,125 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px;
+  background: var(--surface);
+  color: var(--text);
+  font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+h1 { margin: 0 0 20px; font-size: 24px; }
+h2 { margin: 0; font-size: 16px; }
+h3 { margin: 0 0 8px; font-size: 14px; }
+.test-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.file-panel {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.hint { margin: 6px 0 16px; color: var(--muted); }
+fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+legend { margin: 8px 0 6px; padding: 0; color: var(--muted); }
+select, .file-button, #copy-example {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+  background: var(--control);
+  color: inherit;
+  font: inherit;
+}
+select { margin-top: 4px; }
+select:disabled { color: var(--disabled); cursor: default; }
+.file-button { position: relative; cursor: pointer; }
+.file-button:hover { background: var(--hover); }
+.file-button:has(input:disabled) { color: var(--disabled); cursor: default; }
+.file-button:focus-within, select:focus-visible { outline: 2px solid var(--accent); }
+.file-button input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+#status { margin: 14px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.preview-region { min-width: 0; }
+#preview {
+  --preview-height: 78dvh;
+  width: min(100%, calc(var(--preview-height) * 741 / 865));
+  aspect-ratio: 741 / 865;
+  margin-inline: auto;
+}
+.site-header { display: flex; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; align-items: baseline; margin-bottom: 20px; }
+.site-header h1 { margin: 0; }
+.site-header a { color: var(--accent); text-underline-offset: 4px; }
+#example-chart { cursor: pointer; text-align: left; }
+#example-chart:hover:enabled { background: var(--hover); }
+#example-chart:disabled { color: var(--disabled); cursor: default; }
+.reference-panel {
+  margin-top: 24px;
+  padding: 18px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  scroll-margin-top: 12px;
+}
+.reference-panel h2 { margin-bottom: 12px; }
+.reference-panel code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.92em;
+}
+.table-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 5px; }
+table { width: 100%; min-width: 580px; border-collapse: collapse; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+thead th, .property-group th { background: var(--control); }
+.property-group th { color: var(--accent); }
+tbody:last-child tr:last-child > * { border-bottom: 0; }
+tbody td:nth-child(2) { color: var(--muted); width: 29%; }
+.reference-details, .example { margin-top: 16px; }
+.reference-details summary, .example summary { cursor: pointer; }
+.reference-details .table-scroll { margin-top: 10px; }
+.reference-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+}
+.reference-lists ul { margin: 0; padding-left: 18px; }
+.reference-lists li + li { margin-top: 4px; }
+.example p { color: var(--muted); }
+.example-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+#copy-example {
+  width: auto;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+#copy-example:hover { background: var(--hover); }
+#copy-status { color: var(--muted); font-size: 13px; }
+.example pre { overflow: auto; margin: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 5px; }
+a:focus-visible, button:focus-visible, .table-scroll:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 700px) {
+  body { padding: 14px; }
+  .test-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  #preview { --preview-height: 60dvh; }
+  .site-header { margin-bottom: 14px; }
+  .reference-panel { padding: 12px; }
+  .reference-lists { grid-template-columns: minmax(0, 1fr); }
+}

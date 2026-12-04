@@ -75,11 +75,7 @@ jobs:
       - run: npm run test:browser && npm run test:ui && npm run test:pages
       - run: npm run build:pages && npm run sync:products -- --runtime && npm run check:products
       - run: npm run build:preview-static
-      - uses: actions/checkout@v4
-        with:
-          ref: 02e45c1827b925e5174a0745c074a933c2439750
-          path: build-devtools/sdk-demo-source
-      - run: npm run build:sdk-preview-demo -- build-devtools/products/preview build-devtools/sdk-preview-demo build-devtools/sdk-demo-source
+      - run: npm run build:sdk-preview-demo
       - name: Validate feature Pages prefix
         env:
           MIACODE_PAGES_PREFIX: /MiaView_Web/feature/

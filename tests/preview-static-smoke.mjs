@@ -181,14 +181,14 @@ async function exerciseSdk(origin, controls, hud) {
   } finally { await page.close(); }
 }
 
-async function exerciseEntry(origin, path, selector) {
-  const page = await browser.newPage();
+async function exerciseEntry(origin, path, selector, { demo = false, viewport } = {}) {
+  const page = await browser.newPage(viewport ? { viewport } : undefined);
   const network = watch(page);
   try {
     await page.goto(origin + path);
     await page.locator("iframe").contentFrame().locator("#qt-screen canvas").waitFor({ timeout: 45000 });
     await page.waitForFunction(selector => document.querySelector(selector)?.matches(":enabled"), selector);
-    if (path.includes("/examples/")) await exerciseDemo(page);
+    if (demo) await exerciseDemo(page);
     network.assertClean();
   } catch (error) {
     console.error("Entry state", path, await page.locator("#status").textContent({ timeout: 2000 }).catch(() => ""));
@@ -197,6 +197,31 @@ async function exerciseEntry(origin, path, selector) {
 }
 
 async function exerciseDemo(page) {
+  assert.equal(
+    await page.locator("#properties-table thead th").allTextContents().then(items => items.join(",")),
+    "属性名称,类型与默认值,作用",
+  );
+  assert.equal(await page.locator("#properties-table tbody tr:not(.property-group)").count(), 35);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth),
+    true,
+    "SDK demo page must not overflow horizontally",
+  );
+  await page.getByRole("link", { name: "查看 SDK 属性" }).click();
+  assert.equal(new URL(page.url()).hash, "#properties");
+  await page.locator("#settings-reference summary").click();
+  assert.equal(await page.locator("#settings-reference").evaluate(el => el.open), true);
+  assert.ok(await page.locator("#settings-reference tbody tr").count() >= 20);
+  await page.locator(".example summary").click();
+  assert.equal(await page.locator(".example").evaluate(el => el.open), true);
+  await page.locator("#example-chart").click();
+  await page.waitForFunction(() => document.querySelector("#status").textContent === "MiaCode Example");
+  const frame = page.frameLocator("#preview iframe");
+  await frame.locator('button[title="播放"]').click();
+  await frame.locator('button[title="暂停"]').waitFor();
+  const rendererFrame = page.frames().find(item => item.url().includes("/renderer/index.html"));
+  await rendererFrame.waitForFunction(() => Number(document.querySelector('input[aria-label="播放位置"]')?.value) > 0.3);
+  await frame.locator('button[title="暂停"]').click();
   await page.locator("#maidata").setInputFiles({ name: "maidata.txt", mimeType: "text/plain", buffer: Buffer.from(chart) });
   await page.waitForFunction(() => document.querySelector("#status").textContent === "Static player validation" &&
     document.querySelector("#difficulty").matches(":enabled"));
@@ -218,7 +243,6 @@ async function exerciseDemo(page) {
   await page.locator("#canvas-aspect").selectOption("1440");
   await page.waitForFunction(() => document.querySelector("#sources").matches(":enabled") &&
     document.querySelector("#canvas-aspect").value === "1440");
-  const frame = page.locator("iframe").contentFrame();
   const canvas = frame.locator("#qt-screen canvas");
   await canvas.evaluate(node => {
     if (node.width !== 1440 || node.height !== 1080) throw new Error("SDK canvas resizing failed");
@@ -278,7 +302,8 @@ try {
   const page = await browser.newPage();
   try { report.audio = await measureAudio(page, origin); }
   finally { await page.close(); }
-  await exerciseEntry(demoOrigin, "/examples/sdk-preview/index.html", "#maidata");
+  await exerciseEntry(demoOrigin, "/index.html", "#maidata", { demo: true, viewport: { width: 1366, height: 850 } });
+  await exerciseEntry(demoOrigin, "/examples/sdk-preview/index.html", "#maidata", { demo: true, viewport: { width: 390, height: 850 } });
   report.demo = "pass";
   for (const row of report.audio) {
     assert.ok(Math.abs(row.onsetMs) < 5, "Unexpected onset shift: " + JSON.stringify(row));
