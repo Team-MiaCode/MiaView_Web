@@ -118,7 +118,7 @@ class PreviewWindow {
   }
   paintDocument() {
     const popup = this.popup; if (!popup || popup.window.closed) return;
-    popup.window.document.title = `${this.latestDocument?.title || "MiaCode"} · 预览`;
+    popup.window.document.title = this.latestDocument?.title || "MiaCode";
     popup.transport.setDocument(this.latestDocument || {});
   }
   async toggle() {
