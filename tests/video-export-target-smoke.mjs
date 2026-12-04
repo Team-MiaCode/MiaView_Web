@@ -7,6 +7,7 @@ import { launchPreviewBrowser } from "./preview-browser.mjs";
 
 const browsers = await import(process.env.MIACODE_PLAYWRIGHT_MODULE
   ? pathToFileURL(process.env.MIACODE_PLAYWRIGHT_MODULE).href : "playwright");
+const format = process.env.MIACODE_EXPORT_FORMAT || "auto";
 const browser = await launchPreviewBrowser(browsers, "chromium");
 const server = staticServer(process.cwd(), { performanceTerminal: false });
 await listenForBrowser(server);
@@ -28,7 +29,7 @@ try {
     };
     const createWritable = FileSystemFileHandle.prototype.createWritable;
     FileSystemFileHandle.prototype.createWritable = async function (...args) {
-      if (top.holdExport && this.name === "B.mp4") {
+      if (top.holdExport && this.name.startsWith("B.")) {
         await new Promise(resolve => { top.releaseExport = resolve; });
       }
       return createWritable.apply(this, args);
@@ -36,24 +37,30 @@ try {
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
   await page.waitForFunction(() => Boolean(document.getElementById("workbench")?.editor));
-  await page.evaluate(async () => {
+  const options = { resolutionIndex: 0, fps: 30, format, exportStartSeconds: .5, exportEndSeconds: .7 };
+  const capabilities = await page.evaluate(async opts => {
     window.editor = document.getElementById("workbench").editor;
     await editor.ready;
+    return editor.preview.getExportCapabilities(opts);
+  }, options);
+  await page.evaluate(async extension => {
     const root = await navigator.storage.getDirectory();
-    window.target = key => root.getFileHandle(`${key}.mp4`, { create: true });
+    window.videoExtension = extension;
+    window.target = key => root.getFileHandle(`${key}${window.videoExtension}`, { create: true });
     window.pickerCalls = 0;
     window.selectTarget = async key => { window.exportTarget = await target(key); };
-  });
+  }, capabilities.extension);
   const command = (id, args) => page.evaluate(({ id, args }) => editor.command(id, args), { id, args });
   const select = key => page.evaluate(key => selectTarget(key), key);
   const calls = () => page.evaluate(() => pickerCalls);
   const inspect = key => page.evaluate(async key => {
     const file = await (await target(key)).getFile();
-    const header = await file.slice(4, 8).text();
+    const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    const container = String.fromCharCode(...head.subarray(4, 8)) === "ftyp" ? "mp4"
+      : head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3 ? "webm" : "unknown";
     const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-    return { size: file.size, header, digest: Array.from(new Uint8Array(digest)) };
+    return { size: file.size, container, digest: Array.from(new Uint8Array(digest)) };
   }, key);
-  const options = { resolutionIndex: 0, fps: 30, exportStartSeconds: .5, exportEndSeconds: .7 };
   const setup = async () => {
     await command("page.export");
     await command("export.settings", options);
@@ -68,7 +75,7 @@ try {
   await select("A");
   await command("export.video");
   const original = await inspect("A");
-  assert.equal(original.header, "ftyp");
+  assert.equal(original.container, capabilities.format);
   assert.ok(original.size > 1000);
   assert.equal(await calls(), 1);
   await command("export.video");
@@ -80,11 +87,11 @@ try {
   await command("export.video");
   assert.equal(await calls(), 1, "Cancelling a project change should preserve its output");
   const finalA = await inspect("A");
-  await command("export.settings", { outputPath: "unused.mp4" });
+  await command("export.settings", { outputPath: `unused${capabilities.extension}` });
   await select("Settings");
   await command("export.video");
   assert.equal(await calls(), 2, "Changing the output path should clear the handle");
-  assert.equal((await inspect("Settings")).header, "ftyp");
+  assert.equal((await inspect("Settings")).container, capabilities.format);
   await command("export.settings", { outputMode: "wav" });
   await page.evaluate(() => { window.holdPicker = true; });
   const afterMode = command("export.video");
@@ -111,7 +118,7 @@ try {
   await page.evaluate(() => { window.holdExport = false; window.releaseExport(); });
   await exportB;
   const videoB = await inspect("B");
-  assert.equal(videoB.header, "ftyp");
+  assert.equal(videoB.container, capabilities.format);
   assert.ok(videoB.size > 1000);
   assert.deepEqual(await inspect("A"), finalA);
 
@@ -135,7 +142,7 @@ try {
   await select("Restored");
   await command("export.video");
   assert.equal(await calls(), 6);
-  assert.equal((await inspect("Restored")).header, "ftyp");
+  assert.equal((await inspect("Restored")).container, capabilities.format);
   assert.deepEqual(await inspect("A"), finalA);
   assert.deepEqual(await inspect("B"), videoB);
 
