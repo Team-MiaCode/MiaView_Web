@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MiaView Web 播放器 SDK 接入</title>
+  <link rel="icon" href="../../ui/components/icons/chart.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../renderer/theme.css">
+  <link rel="stylesheet" href="./page.css">
+</head>
+<body>
+  <header class="site-header">
+    <h1>MiaView Web 播放器 SDK 接入</h1>
+    <a href="#properties">查看 SDK 属性</a>
+  </header>
+  <main class="test-layout">
+    <aside class="file-panel" aria-labelledby="file-heading">
+      <h2 id="file-heading">谱面与媒体</h2>
+      <p class="hint">选择含 maidata.txt 的文件夹，或单独打开谱面和媒体文件。</p>
+      <fieldset id="sources" disabled>
+        <button class="file-button" type="button" id="example-chart">载入示例谱面</button>
+        <label class="file-button">打开谱面文件夹<input id="folder" type="file" webkitdirectory multiple></label>
+        <label class="file-button">打开谱面文件<input id="maidata" type="file" accept=".txt,text/plain"></label>
+        <label id="project-row" hidden>谱面<select id="project"></select></label>
+        <label>难度<select id="difficulty" disabled></select></label>
+        <label>画面比例
+          <select id="canvas-aspect">
+            <option value="1080">1:1（1080 × 1080）</option>
+            <option value="1440">4:3（1440 × 1080）</option>
+            <option value="1920">16:9（1920 × 1080）</option>
+          </select>
+        </label>
+        <fieldset id="media" disabled>
+          <legend>替换媒体</legend>
+          <label class="file-button">选择音乐<input id="audio" type="file" accept="audio/*,.flac,.ogg,.m4a"></label>
+          <label class="file-button">选择封面<input id="cover" type="file" accept="image/*"></label>
+          <label class="file-button">选择 PV<input id="video" type="file" accept="video/*,.mp4,.webm"></label>
+        </fieldset>
+      </fieldset>
+      <p id="status" role="status">正在初始化预览器…</p>
+    </aside>
+    <section class="preview-region" aria-label="SDK 播放器">
+      <div id="preview"></div>
+    </section>
+  </main>
+  <section class="reference-panel" id="properties" aria-labelledby="properties-heading">
+    <h2 id="properties-heading">SDK 属性名称与作用</h2>
+    <div class="table-scroll" role="region" aria-label="SDK 属性表" tabindex="0">
+      <table id="properties-table">
+        <thead><tr><th scope="col">属性名称</th><th scope="col">类型与默认值</th><th scope="col">作用</th></tr></thead>
+        <tbody>
+          <tr class="property-group"><th colspan="3" scope="rowgroup"><code>createPreview(container, options)</code></th></tr>
+          <tr><th scope="row"><code>resolution</code></th><td><code>{ width, height }</code>，默认 <code>1920 × 1080</code></td><td>设置初始画布尺寸，支持 16:9 或 1:1，单边最多 4096 像素。挂载后可通过 <code>setCanvasSize()</code> 切换画幅。</td></tr>
+          <tr><th scope="row"><code>layout</code></th><td><code>"intrinsic" | "fit"</code>，默认 <code>"intrinsic"</code></td><td>按画布比例计算高度，或填满宿主为容器指定的高度。</td></tr>
+          <tr><th scope="row"><code>panelLayout</code></th><td><code>"proportional" | "fill"</code>，默认 <code>"proportional"</code></td><td>让控制面板按 741∶865 比例显示，或填满 iframe。</td></tr>
+          <tr><th scope="row"><code>controls</code></th><td><code>boolean</code>，默认 <code>true</code></td><td>显示内置播放面板。设为 <code>false</code> 时由宿主自己的按钮控制播放器。</td></tr>
+          <tr><th scope="row"><code>theme</code></th><td><code>"dark" | "light" | "legacy" | "legacy_light"</code>，默认 <code>"dark"</code></td><td>设置播放器初始主题；挂载后也可通过 <code>setTheme()</code> 切换。</td></tr>
+          <tr><th scope="row"><code>maxFps</code></th><td><code>整数 ≥ 30 | "unlimited"</code>，默认 <code>"unlimited"</code></td><td>限制渲染帧率，或跟随浏览器刷新节奏。</td></tr>
+          <tr><th scope="row"><code>pvTimeoutMs</code></th><td><code>整数 ≥ 10000 | "unlimited"</code>，默认 <code>30000</code></td><td>限制 PV 下载、完整性校验和首帧准备的时间。单位是毫秒。</td></tr>
+          <tr><th scope="row"><code>timeoutMs</code></th><td><code>正数</code>，默认 <code>120000</code></td><td>设置启动和命令的基本超时（毫秒）；加载与切换难度会在其基础上叠加 <code>pvTimeoutMs</code>（<code>pvTimeoutMs: "unlimited"</code> 时不设加载命令超时）。</td></tr>
+          <tr><th scope="row"><code>rendererUrl</code></th><td><code>string</code>，默认相对 <code>sdk/index.mjs</code> 解析为 <code>../renderer/index.html</code></td><td>指定播放器 iframe 的 HTTP(S) 地址。</td></tr>
+          <tr><th scope="row"><code>preferencesKey</code></th><td><code>非空 string</code>，可选</td><td>以该键在播放器来源下的 <code>localStorage</code> 保存面板设置。</td></tr>
+          <tr><th scope="row"><code>diagnostics</code></th><td><code>boolean</code>，默认 <code>true</code></td><td>控制初始化和播放诊断报告。纯静态部署应设为 <code>false</code>（本页已设为 <code>false</code>）。</td></tr>
+          <tr><th scope="row"><code>allow</code></th><td><code>string</code>，默认 <code>"autoplay; fullscreen"</code></td><td>配置 iframe 的权限策略。</td></tr>
+          <tr><th scope="row"><code>sandbox</code></th><td><code>string</code>，默认 <code>"allow-scripts allow-same-origin"</code></td><td>配置 iframe 的沙箱能力。</td></tr>
+          <tr><th scope="row"><code>audioContextOwner</code></th><td><code>"renderer" | "opener"</code>，默认 <code>"renderer"</code></td><td>选择音频上下文归属。<code>"opener"</code> 用于同源的分离预览窗口。</td></tr>
+        </tbody>
+        <tbody>
+          <tr class="property-group"><th colspan="3" scope="rowgroup"><code>preview.load(chart)</code></th></tr>
+          <tr><th scope="row"><code>maidata</code></th><td><code>谱面正文 | File / Blob | UrlResource</code>，必填</td><td>提供谱面数据。普通字符串会按谱面正文解析，远程谱面请传 <code>{ url }</code>。</td></tr>
+          <tr><th scope="row"><code>audio</code></th><td><code>URL | File / Blob | UrlResource</code>，可选</td><td>提供播放时的音乐。</td></tr>
+          <tr><th scope="row"><code>cover</code></th><td><code>URL | File / Blob | UrlResource</code>，可选</td><td>提供封面或静态背景图。</td></tr>
+          <tr><th scope="row"><code>video</code></th><td><code>URL | File / Blob | UrlResource</code>，可选</td><td>提供随谱面播放的 PV。</td></tr>
+          <tr><th scope="row"><code>difficulty</code></th><td><code>1–7 整数 | null</code>，可选</td><td>指定初始难度 ID；缺省按谱面默认难度加载。</td></tr>
+          <tr><th scope="row"><code>filePath</code></th><td><code>string</code>，可选</td><td>提供谱面文件路径，用于识别所属目录与文档标识。</td></tr>
+        </tbody>
+        <tbody>
+          <tr class="property-group"><th colspan="3" scope="rowgroup"><code>UrlResource</code>（用于 <code>maidata</code> / <code>audio</code> / <code>cover</code> / <code>video</code>）</th></tr>
+          <tr><th scope="row"><code>url</code></th><td><code>string</code>，必填</td><td>资源 HTTP(S) 地址，不可包含内嵌凭据。</td></tr>
+          <tr><th scope="row"><code>contentType</code></th><td><code>string</code>，可选</td><td>显式指定资源 MIME 类型。</td></tr>
+          <tr><th scope="row"><code>byteSize</code></th><td><code>正整数</code>，可选</td><td>远程资源字节长度，须与 <code>sha256</code> 同时传入以启用完整性校验。</td></tr>
+          <tr><th scope="row"><code>sha256</code></th><td><code>64 位十六进制 string</code>，可选</td><td>远程资源 SHA-256 摘要，须与 <code>byteSize</code> 同时传入。</td></tr>
+        </tbody>
+        <tbody>
+          <tr class="property-group"><th colspan="3" scope="rowgroup"><code>preview.setResources(resources)</code></th></tr>
+          <tr><th scope="row"><code>audio</code></th><td><code>URL | File / Blob | UrlResource | null</code>，可选</td><td>动态替换当前音乐而不重置谱面状态；传 <code>null</code> 可移除音乐。</td></tr>
+          <tr><th scope="row"><code>cover</code></th><td><code>URL | File / Blob | UrlResource | null</code>，可选</td><td>动态替换当前封面或背景图；传 <code>null</code> 可移除封面。</td></tr>
+          <tr><th scope="row"><code>video</code></th><td><code>URL | File / Blob | UrlResource | null</code>，可选</td><td>动态替换当前 PV；传 <code>null</code> 可移除 PV。</td></tr>
+        </tbody>
+        <tbody>
+          <tr class="property-group"><th colspan="3" scope="rowgroup"><code>preview.setPlayback()</code> / <code>setMediaSettings()</code> / <code>setPerformance()</code></th></tr>
+          <tr><th scope="row"><code>rate</code></th><td><code>0.25–2 数值</code>，默认 <code>1</code></td><td><code>setPlayback()</code> 字段，设置播放倍速。</td></tr>
+          <tr><th scope="row"><code>rangePlaybackEnabled</code></th><td><code>boolean</code>，默认 <code>false</code></td><td><code>setPlayback()</code> 字段，启用或关闭区间循环播放。</td></tr>
+          <tr><th scope="row"><code>exportStartSeconds</code></th><td><code>非负数（秒）</code>，默认 <code>0</code></td><td><code>setPlayback()</code> 字段，区间播放起始时间。</td></tr>
+          <tr><th scope="row"><code>exportEndSeconds</code></th><td><code>非负数（秒）</code>，默认 <code>0</code></td><td><code>setPlayback()</code> 字段，区间播放结束时间；启用区间播放时须大于起始时间且不超过谱面时长。</td></tr>
+          <tr><th scope="row"><code>hidePv</code></th><td><code>boolean</code>，默认 <code>false</code></td><td><code>setMediaSettings()</code> 字段，控制是否隐藏 PV 背景。</td></tr>
+          <tr><th scope="row"><code>canvasFrameRateMode</code></th><td><code>0 | 1 | 2 | 3</code>，默认 <code>1</code></td><td><code>setPerformance()</code> 字段，画布帧率档位（<code>0</code>=30、<code>1</code>=60、<code>2</code>=120、<code>3</code>=不限）。</td></tr>
+          <tr><th scope="row"><code>stageMediaFrameRateMode</code></th><td><code>0 | 1 | 2 | 3</code>，默认 <code>1</code></td><td><code>setPerformance()</code> 字段，舞台媒体帧率档位（<code>0</code>=30、<code>1</code>=60、<code>2</code>=120、<code>3</code>=不限）。</td></tr>
+          <tr><th scope="row"><code>videoDecodePrefersSoftware</code></th><td><code>boolean</code>，默认 <code>false</code></td><td><code>setPerformance()</code> 字段，是否优先使用软件解码 PV。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="reference-details" id="settings-reference">
+      <summary>显示与渲染属性（<code>preview.setSettings</code>）</summary>
+      <div class="table-scroll" role="region" aria-label="显示与渲染属性表" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">属性名称</th><th scope="col">类型与默认值</th><th scope="col">作用</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><code>previewMode</code></th><td><code>"native" | "maimuri_dx_style" | "erase_by_area"</code>，默认 <code>"native"</code></td><td>切换原生预览、无理检测预览或区域消除模式。</td></tr>
+            <tr><th scope="row"><code>noteSkin</code></th><td><code>"SD" | "DX"</code>，默认 <code>"DX"</code></td><td>选择内置音符皮肤风格。</td></tr>
+            <tr><th scope="row"><code>tapFlowSpeed</code></th><td><code>1–10</code>，默认 <code>7.5</code></td><td>设置 Tap/Hold 流速。</td></tr>
+            <tr><th scope="row"><code>touchFlowSpeed</code></th><td><code>1–10</code>，默认 <code>8</code></td><td>设置 Touch 流速。</td></tr>
+            <tr><th scope="row"><code>outerBrightness</code></th><td><code>0–1</code>，默认 <code>0.5</code></td><td>设置判定圈外背景亮度。</td></tr>
+            <tr><th scope="row"><code>innerBrightness</code></th><td><code>0–1</code>，默认 <code>0.2</code></td><td>设置判定圈内背景亮度。</td></tr>
+            <tr><th scope="row"><code>fireworkBrightness</code></th><td><code>0.5–1.2</code>，默认 <code>1</code></td><td>设置烟花特效亮度。</td></tr>
+            <tr><th scope="row"><code>fireworkStyle</code></th><td><code>0 | 1</code>，默认 <code>0</code></td><td>选择烟花样式（<code>0</code> 标准、<code>1</code> 现代）。</td></tr>
+            <tr><th scope="row"><code>earlierSlideOnTop</code></th><td><code>boolean</code>，默认 <code>true</code></td><td>控制先出现的 Slide 是否叠放在上层。</td></tr>
+            <tr><th scope="row"><code>layoutSquareScale</code></th><td><code>0.5–1</code>，默认 <code>0.95</code></td><td>设置方形舞台缩放比例。</td></tr>
+            <tr><th scope="row"><code>scaleMode</code></th><td><code>0 | 1 | 2 | 3</code>，默认 <code>0</code></td><td>设置背景画面缩放适配方式（填充、适应、方形适应、内圆适应外圆填充）。</td></tr>
+            <tr><th scope="row"><code>smoothBrightness</code></th><td><code>boolean</code>，默认 <code>true</code></td><td>切换亮度变化平滑过渡。</td></tr>
+            <tr><th scope="row"><code>showTimestamp</code></th><td><code>boolean</code>，默认 <code>true</code></td><td>显示或隐藏画面时间戳。</td></tr>
+            <tr><th scope="row"><code>showChartInfoHud</code></th><td><code>boolean</code></td><td>显示或隐藏曲目信息 HUD。</td></tr>
+            <tr><th scope="row"><code>showObjectStatsHud</code></th><td><code>boolean</code></td><td>显示或隐藏物件计数统计 HUD。</td></tr>
+            <tr><th scope="row"><code>showDebugInfo</code></th><td><code>boolean</code>，默认 <code>false</code></td><td>显示或隐藏调试信息 HUD。</td></tr>
+            <tr><th scope="row"><code>centerDisplay</code></th><td><code>0–7</code>，默认 <code>0</code></td><td>设置中心显示内容（关闭、连击、各类达成率或 DX 分数）。</td></tr>
+            <tr><th scope="row"><code>outlineIndex</code></th><td><code>0–3</code>，默认 <code>1</code></td><td>选择内置判定线样式（点、线、区域、带标注区域）。</td></tr>
+            <tr><th scope="row"><code>tapJudgeTextDistance</code></th><td><code>0 | 1 | 2</code>，默认 <code>1</code></td><td>设置判定文字距判定线距离（内、中、外）。</td></tr>
+            <tr><th scope="row"><code>skinJudgeEffectIndex</code></th><td><code>0 | 1</code>，默认 <code>0</code></td><td>选择判定特效风格（标准、星空）。</td></tr>
+            <tr><th scope="row"><code>judgeEffectTap</code> / <code>judgeEffectSlide</code> / <code>judgeEffectBreak</code> / <code>judgeEffectTouch</code></th><td><code>boolean</code>，默认 <code>true</code></td><td>分别控制 Tap、Slide、Break、Touch 的判定特效开关。</td></tr>
+            <tr><th scope="row"><code>showSlideTracks</code> / <code>showJudgeMarkers</code> / <code>showTouchTrail</code></th><td><code>boolean</code></td><td>控制辅助 Slide 轨迹、判定标记与 Touch 轨迹显示。</td></tr>
+            <tr><th scope="row"><code>skinDirectoryName</code> / <code>customOutlineFileName</code> / <code>hudFontPaths</code></th><td><code>string</code> / 对象，可选</td><td>指定通过 <code>importSkin()</code>、<code>importJudgeLine()</code>、<code>importFont()</code> 导入的自定义皮肤、判定线与 HUD 字体。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <details class="reference-details" id="methods-events">
+      <summary>常用实例方法与事件</summary>
+      <div class="reference-lists">
+        <div>
+          <h3>常用方法</h3>
+          <ul>
+            <li><code>preview.ready</code>：就绪 Promise，解析为播放器实例本身。</li>
+            <li><code>load(chart)</code> / <code>selectDifficulty(id)</code>：载入谱面或切换 1–7 难度。</li>
+            <li><code>play()</code> / <code>pause()</code> / <code>restart()</code> / <code>seek(second)</code>：控制播放与定位。</li>
+            <li><code>setCanvasSize({ width, height })</code>：动态修改画布分辨率。</li>
+            <li><code>setResources()</code> / <code>setSettings()</code> / <code>setTheme()</code>：更新媒体、渲染设置与主题。</li>
+            <li><code>setPlayback()</code> / <code>setMediaSettings()</code> / <code>setPerformance()</code>：更新倍速区间、PV 显隐与性能档位。</li>
+            <li><code>getState()</code> / <code>on(type, listener)</code> / <code>destroy()</code>：读取状态、订阅事件与销毁实例。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>常用事件</h3>
+          <ul>
+            <li><code>ready</code>：引擎初始化完成（含版本号与源码校验指纹）。</li>
+            <li><code>progress</code>：加载阶段提示与 0–1 进度。</li>
+            <li><code>loaded</code>：谱面加载完成，返回曲目信息与可用难度列表。</li>
+            <li><code>playing</code> / <code>paused</code> / <code>ended</code> / <code>seeked</code>：播放状态与定位变更。</li>
+            <li><code>timeupdate</code>：实时播放时间、总时长与物件统计。</li>
+            <li><code>settingsChanged</code> / <code>playbackChanged</code>：渲染或播放参数已更新。</li>
+            <li><code>error</code> / <code>performance</code>：异常通知与性能采样报告。</li>
+          </ul>
+        </div>
+      </div>
+    </details>
+    <details class="example">
+      <summary>最小接入示例</summary>
+      <p>在宿主页面中提供一个设有高度的 <code>#preview</code> 容器，使用模块脚本载入 SDK。播放可由用户点击面板上的播放按钮开始，页面离开时调用 <code>preview.destroy()</code> 释放实例。</p>
+      <div class="example-toolbar">
+        <button type="button" id="copy-example">复制代码</button>
+        <span id="copy-status" role="status" aria-live="polite"></span>
+      </div>
+      <pre><code id="example-code">import { createPreview } from "./sdk/index.mjs";
+
+const preview = createPreview(document.querySelector("#preview"), {
+  layout: "fit",
+  diagnostics: false,
+});
+await preview.ready;
+await preview.load({ maidata: { url: "./maidata.txt" }, difficulty: 5 });
+
+window.addEventListener("pagehide", event =&gt; {
+  if (!event.persisted) preview.destroy();
+});</code></pre>
+    </details>
+  </section>
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

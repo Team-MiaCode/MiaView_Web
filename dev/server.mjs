@@ -83,10 +83,18 @@ export function staticServer(
         res.writeHead(405, { Allow: "GET, HEAD" }).end();
         return;
       }
+      let immutable = false;
+      const build = new URL(req.url, "http://localhost").searchParams.get("build");
+      if (build && pathname.startsWith("/renderer/")) {
+        const identity = await readFile(resolve(directory, "renderer/build-identity.json"), "utf8")
+          .then(JSON.parse)
+          .catch(() => null);
+        immutable = identity?.version === build;
+      }
       let servedPath = path;
       let encoding;
       // Ranges refer to original media bytes, never compressed sidecars.
-      if (!req.headers.range && /\.(wasm|js)$/.test(path)) {
+      if (!req.headers.range && /\.(wasm|js|rcc)$/.test(path)) {
         const preferences = new Map(
           (req.headers["accept-encoding"] ?? "").split(",").map((part) => {
             const [name, quality] = part.trim().split(";q=");
@@ -104,7 +112,8 @@ export function staticServer(
         for (const { name } of candidates) {
           const candidate = `${path}.${name === "br" ? "br" : "gz"}`;
           const info = await stat(candidate).catch(() => null);
-          if (info?.isFile() && info.mtimeMs >= original.mtimeMs) {
+          // Versioned runtime sidecars are verified when packaged. Archive extraction may reorder mtimes.
+          if (info?.isFile() && (immutable || info.mtimeMs >= original.mtimeMs)) {
             servedPath = candidate;
             encoding = name;
             break;
@@ -112,19 +121,6 @@ export function staticServer(
         }
       }
       const info = await stat(servedPath);
-      let immutable = false;
-      const build = new URL(req.url, "http://localhost").searchParams.get(
-        "build",
-      );
-      if (build && pathname.startsWith("/renderer/")) {
-        const identity = await readFile(
-          resolve(directory, "renderer/build-identity.json"),
-          "utf8",
-        )
-          .then(JSON.parse)
-          .catch(() => null);
-        immutable = identity?.version === build;
-      }
       const metadata = /\/(build-identity|artifact-manifest)\.json$/.test(
         pathname,
       );

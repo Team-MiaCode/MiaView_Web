@@ -38,6 +38,15 @@ for (const name of ["index.html", "app.mjs", "page.css", "preview-window.html"])
 mkdirSync(resolve(output, "examples"));
 copyFileSync(resolve(root, "examples/pages.html"), resolve(output, "examples/index.html"));
 copyFileSync(resolve(root, "examples/pages-demo.mjs"), resolve(output, "examples/pages-demo.mjs"));
+if (existsSync(resolve(root, "examples/sdk-preview"))) {
+  mkdirSync(resolve(output, "examples/sdk-preview"), { recursive: true });
+  for (const name of ["index.html", "app.mjs", "page.css"])
+    copyFileSync(resolve(root, "examples/sdk-preview", name), resolve(output, "examples/sdk-preview", name));
+}
+for (const name of ["react-preview.jsx", "chart-website-adapter.mjs"]) {
+  if (existsSync(resolve(root, "examples", name)))
+    copyFileSync(resolve(root, "examples", name), resolve(output, "examples", name));
+}
 if (existsSync(resolve(root, "examples/editor.html"))) {
   copyFileSync(resolve(root, "examples/editor.html"), resolve(output, "examples/editor.html"));
   copyFileSync(resolve(root, "examples/editor-demo.mjs"), resolve(output, "examples/editor-demo.mjs"));

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { sourcePin } from "./source-pin.mjs";
 import { rendererVersion, runtimeResourceFiles } from "./build-identity.mjs";
 import { writeRendererInventory } from "./update-artifacts.mjs";
+import { bundlePreviewVideo, compressPreviewSounds, isEditorRuntimePath } from "./preview-product.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const runtime = process.argv.includes("--runtime");
@@ -22,13 +23,16 @@ for (const product of ["editor", "preview"]) {
     cpSync(join(root, name), join(destination, name), { recursive: true, filter: path => {
       const relative = path.slice(root.length + 1).replaceAll("\\", "/");
       const local = relative.slice(name.length + 1);
+      if (product === "preview" && runtime && isEditorRuntimePath(relative)) return false;
       if (excluded.has(relative) || relative.split("/").includes("__pycache__") || relative.endsWith(".pyc")) return false;
       if (name === "native" && ["build", "build-release", "build-dev-refactor-release"].includes(local.split("/")[0])) return false;
       if (name === "renderer" && !runtime && (generated.has(local.split("/")[0]) || /\.(br|gz)$/.test(local))) return false;
       return true;
     } });
   }
-  for (const name of ["index.html", "app.mjs", "page.css", "preview-window.html", "tsconfig.json"])
+  const entries = ["index.html", "app.mjs", "page.css", "tsconfig.json"];
+  if (product === "editor" || !runtime) entries.push("preview-window.html");
+  for (const name of entries)
     copyFileSync(join(root, product === "preview" && ["index.html", "app.mjs", "page.css"].includes(name) ? "products/preview" : "", name), join(destination, name));
   copyFileSync(join(root, "examples/pages.html"), join(destination, "examples/index.html"));
   copyFileSync(join(root, "products", product, "README.md"), join(destination, "README.md"));
@@ -45,6 +49,7 @@ for (const product of ["editor", "preview"]) {
     productPackage.scripts = Object.fromEntries(Object.entries(productPackage.scripts).filter(([name]) => previewScripts.has(name)));
   }
   productPackage.files = ["index.html", "app.mjs", "page.css", "preview-window.html", "sdk", "renderer", "ui", "services", "backend", "README.md"];
+  if (product === "preview" && runtime) productPackage.files = productPackage.files.filter(name => name !== "preview-window.html");
   writeFileSync(join(destination, "package.json"), JSON.stringify(productPackage, null, 2) + "\n");
   const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
   lock.name = productPackage.name; lock.packages[""].name = productPackage.name;
@@ -57,7 +62,11 @@ for (const product of ["editor", "preview"]) {
     writeFileSync(join(destination, "tests/tsconfig.json"), JSON.stringify(typeConfig, null, 2) + "\n");
     if (runtime) {
       const renderer = join(destination, "renderer"), native = join(destination, "native");
+      copyFileSync(join(root, "products/preview/player-features.mjs"), join(renderer, "player-features.mjs"));
+      await bundlePreviewVideo(join(root, "renderer"), renderer);
+      await compressPreviewSounds(renderer);
       const identity = JSON.parse(readFileSync(join(renderer, "build-identity.json"), "utf8"));
+      identity.product = "preview";
       identity.version = rendererVersion(identity.sourceRevision, JSON.parse(readFileSync(join(native, "toolchain.json"), "utf8")), native, renderer);
       writeFileSync(join(renderer, "build-identity.json"), JSON.stringify(identity, null, 2) + "\n");
       writeRendererInventory(renderer);

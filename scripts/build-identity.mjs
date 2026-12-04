@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 export const runtimeResourceFiles = ["miacode-slides.rcc", "miacode-skins.rcc", "miacode-hud.rcc", "miacode-export.rcc"];
@@ -18,7 +18,13 @@ export function rendererVersion(sourceRevision, toolchain, native, renderer) {
     const content = /\.(wasm|rcc)$/.test(name) ? readFileSync(join(renderer, name)) : readFileSync(join(renderer, name), "utf8").replace(/\r\n/g, "\n");
     hash.update(name).update(content);
   }
-  hash.update("vendor/mediabunny/index.mjs").update(readFileSync(join(renderer,"vendor/mediabunny/index.mjs"),"utf8").replace(/\r\n/g,"\n"));
+  const media = "vendor/mediabunny/index.mjs";
+  if (existsSync(join(renderer, media)))
+    hash.update(media).update(readFileSync(join(renderer, media), "utf8").replace(/\r\n/g, "\n"));
+  const sounds = join(renderer, "sfx");
+  if (existsSync(sounds))
+    for (const name of readdirSync(sounds).sort())
+      hash.update("sfx/" + name).update(readFileSync(join(sounds, name)));
   return `miaview-web-2-${hash.digest("hex").slice(0, 12)}`;
 }
 

@@ -70,10 +70,12 @@ jobs:
           .deps/emsdk/emsdk install "$version"
           .deps/emsdk/emsdk activate "$version"
       - run: npm run build:native && npm run check:source
-      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser && npm run test:ui && npm run test:pages
       - run: npm run build:pages && npm run sync:products -- --runtime && npm run check:products
+      - run: npm run build:preview-static
+      - run: npm run build:sdk-preview-demo
       - name: Validate feature Pages prefix
         env:
           MIACODE_PAGES_PREFIX: /MiaView_Web/feature/
@@ -103,9 +105,14 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
-          name: miaview-preview-standalone
-          path: build-devtools/products/preview
-          include-hidden-files: true
+          name: miaview-preview-static
+          path: build-devtools/preview-static
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miaview-sdk-preview-demo
+          path: build-devtools/sdk-preview-demo
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
@@ -119,6 +126,50 @@ jobs:
         with:
           name: preview-screenshots
           path: artifacts/ui
+
+  lightweight-preview-acceptance:
+    needs: build-preview
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-preview
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-preview-static
+          path: build-devtools/preview-static
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-sdk-preview-demo
+          path: build-devtools/sdk-preview-demo
+      - run: printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Set up audio output
+        run: |
+          sudo apt-get install -y pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=miaview_test rate=48000
+          pactl set-default-sink miaview_test
+      - name: Validate the static player and SDK demo
+        env:
+          MIACODE_BROWSER: ${{ matrix.browser }}
+        run: xvfb-run --auto-servernum npm run test:preview-static
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lightweight-preview-${{ matrix.browser }}
+          path: build-devtools/preview-validation
+          retention-days: 14
 
   functional-acceptance:
     needs: build-preview
@@ -190,7 +241,7 @@ jobs:
       - name: Use Ubuntu HTTPS package mirror
         run: printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
       - run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dri mesa-utils xvfb
-      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: npm ci
       - run: npx playwright install --with-deps chromium firefox webkit chrome msedge
       - name: Configure UI audio output
         run: |
@@ -330,23 +381,16 @@ jobs:
         with:
           name: miaview-alternate-pages
           path: build-devtools/alternate
-      - uses: actions/checkout@v4
-        with:
-          ref: standalone-preview
-          path: build-devtools/sdk-release
-          persist-credentials: false
       - name: Compose main, feature and SDK preview sites
         env:
           CURRENT_SHA: ${{ needs.build-preview.outputs.source_sha }}
         run: |
           alternate_sha=$(cat build-devtools/alternate/source-revision.txt)
-          SDK_PREVIEW_SHA=$(git -C build-devtools/sdk-release rev-parse HEAD)
-          export SDK_PREVIEW_SHA
           rm build-devtools/alternate/source-revision.txt
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/sdk-release build-devtools/deploy
+            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/deploy
           else
-            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/sdk-release build-devtools/deploy
+            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/deploy
           fi
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -417,11 +461,6 @@ jobs:
           run-id: ${{ inputs.editor_run_id }}
           name: github-pages
           path: build-devtools/validated-editor
-      - uses: actions/checkout@v4
-        with:
-          ref: standalone-preview
-          path: build-devtools/sdk-release
-          persist-credentials: false
       - name: Compose the validated editor and SDK sites
         env:
           FEATURE_SHA: ${{ steps.source.outputs.editor_sha }}
@@ -450,8 +489,7 @@ jobs:
             echo "The validated deployment does not contain the current Main revision" >&2
             exit 1
           fi
-          SDK_PREVIEW_SHA=$(git -C build-devtools/sdk-release rev-parse HEAD)
-          MAIN_SHA="$MAIN_SHA" SDK_PREVIEW_SHA="$SDK_PREVIEW_SHA" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/sdk-release build-devtools/deploy
+          MAIN_SHA="$MAIN_SHA" FEATURE_SHA="$FEATURE_SHA" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/deploy
       - uses: actions/upload-pages-artifact@v4
         with:
           path: build-devtools/deploy

@@ -8,6 +8,7 @@ import {
   fetchRuntimeAsset,
   registerRuntimeResource,
 } from "./runtime.mjs";
+import { decodeSoundEffect } from "./sfx-decode.mjs";
 import { pvTimeoutFromSearch } from "./pv-timeout.mjs";
 import { httpUrl } from "./protocol.mjs";
 import { DEFAULT_RESOLUTION, resolutionFromSearch, canvasResolution } from "./resolution.mjs";
@@ -17,15 +18,12 @@ import { PerformanceTransport } from "./performance-transport.mjs";
 import { DEFAULT_PLAYBACK, playbackSettings } from "./playback.mjs";
 import { DEFAULT_LATENCY, latencySettings } from "./latency.mjs";
 import { shortcutInput, matchesShortcut } from "./input-shortcut.mjs";
-import { encodeVideoExport, exportCapabilities, exportSettings, seekVideo } from "./video-export.mjs";
-import { CoverPvFrames } from "./cover-pv.mjs";
-import { IntroAudition } from "./intro-audition.mjs";
-import { ExportPreview } from "./export-preview.mjs";
+import { editorFeatures } from "./player-features.mjs";
+import { seekVideo } from "./video-seek.mjs";
 import { DEFAULT_PERFORMANCE, frameRateForMode, performanceSettings } from "./performance-settings.mjs";
 import { VideoPresentation } from "./video-presentation.mjs";
 import { nextAnimationFrame } from "./animation-frame.mjs";
 import { synchronizeVideoClock } from "./video-clock.mjs";
-import { PreviewAnalysis } from "./analysis-client.mjs";
 
 // Each renderer document owns one engine; UI and SDK share its controller.
 export function createPlayerEngine(view) {
@@ -81,22 +79,36 @@ export function createPlayerEngine(view) {
   let renderedSecond = 0;
   let introVideoSecond = 0;
   let coverState, coverPixelPointer = 0, coverPixelCapacity = 0;
-  const coverPv = new CoverPvFrames({ load: prepareVideo,
-    upload: (key, image, seconds) => {
-      if (!module) return false;
-      if (!image) return Boolean(call("miacode_cover_pv_frame", "number", ["string", "number", "number", "number", "number", "number"], ["", 0, 0, 0, 0, 0]));
-      if (image.data.byteLength > coverPixelCapacity) {
-        if (coverPixelPointer) module._free(coverPixelPointer);
-        coverPixelCapacity = image.data.byteLength; coverPixelPointer = module._malloc(coverPixelCapacity);
-      }
-      module.HEAPU8.set(image.data, coverPixelPointer);
-      return Boolean(call("miacode_cover_pv_frame", "number", ["string", "number", "number", "number", "number", "number"],
-        [key, coverPixelPointer, image.data.byteLength, image.width, image.height, seconds]));
-    }, failed: coverMediaError });
+  let coverPv, coverPvLoading;
+  function createCoverPv(CoverPvFrames) {
+    return new CoverPvFrames({ load: prepareVideo,
+      upload: (key, image, seconds) => {
+        if (!module) return false;
+        if (!image) return Boolean(call("miacode_cover_pv_frame", "number", ["string", "number", "number", "number", "number", "number"], ["", 0, 0, 0, 0, 0]));
+        if (image.data.byteLength > coverPixelCapacity) {
+          if (coverPixelPointer) module._free(coverPixelPointer);
+          coverPixelCapacity = image.data.byteLength; coverPixelPointer = module._malloc(coverPixelCapacity);
+        }
+        module.HEAPU8.set(image.data, coverPixelPointer);
+        return Boolean(call("miacode_cover_pv_frame", "number", ["string", "number", "number", "number", "number", "number"],
+          [key, coverPixelPointer, image.data.byteLength, image.width, image.height, seconds]));
+      }, failed: coverMediaError });
+  }
+  async function getCoverPv() {
+    if (coverPv) return coverPv;
+    coverPvLoading ??= editorFeatures.coverPv().then(async ({ CoverPvFrames }) => {
+      lifetime.signal.throwIfAborted();
+      const frames = createCoverPv(CoverPvFrames);
+      await frames.configure(performanceOptions);
+      lifetime.signal.throwIfAborted();
+      return coverPv = frames;
+    }).finally(() => { coverPvLoading = null; });
+    return coverPvLoading;
+  }
   function coverMediaError(error) { if (error.name !== "AbortError") fail(error); }
   function updateCoverMedia(value) {
     coverState = value;
-    void coverPv.update(value).catch(coverMediaError);
+    void coverPv?.update(value).catch(coverMediaError);
   }
   const pvTimeoutMs = pvTimeoutFromSearch(location.search);
   const mediaCache = new PreviewMediaCache({
@@ -393,7 +405,7 @@ export function createPlayerEngine(view) {
         Object.assign(coverState, state);
         const layer = coverState.layout.layers.find(layer => layer.key === state.activeLayerKey);
         if (layer) layer.frameSeconds = state.frameSeconds;
-        void coverPv.update(coverState).catch(coverMediaError);
+        void coverPv?.update(coverState).catch(coverMediaError);
       }
       emit("coverPlaybackChanged", state);
     };
@@ -715,7 +727,7 @@ export function createPlayerEngine(view) {
     previewDeferred = false;
     if (coverState) {
       if (coverState.chartFramePlaying) exportCall("miacode_cover_command", ["string"], [JSON.stringify({ id: "cover.toggleActiveLayerPlayback", args: {} })]);
-      coverPv.clear(); coverState = null;
+      coverPv?.clear(); coverState = null;
     }
     const token = ++generation;
     const loadStart = performance.now();
@@ -784,31 +796,10 @@ export function createPlayerEngine(view) {
       const resolution = resolutionFromSearch(location.search);
       setSurfaceSize(resolution.width, resolution.height);
     }
-    const bufferFiles = [
-      ...new Set(parsed.sfx.map((e) => e.file).filter(Boolean)),
-    ];
-    if (parsed.touchholdSegments.length) bufferFiles.push("touch_Hold_riser.wav");
     status("正在加载音乐、音效和背景…");
     emit("progress", { stage: "正在加载音乐、音效和背景", progress: 0.3 });
     const [{ track, coverBytes }] = await measure("musicAndSfxReady", () =>
-      Promise.all([
-        prepared.music,
-        ...bufferFiles
-          .filter((file) => !audio.buffers.has(file))
-          .map(async (file) => {
-            const data = await step("sfxRead", file, async () => {
-              const response = await fetch(`./sfx/${encodeURIComponent(file)}`, {
-                signal,
-              });
-              if (!response.ok) throw new Error(`音效缺失：${file}`);
-              return response.arrayBuffer();
-            });
-            const decoded = await step("sfxDecode", file, () =>
-              audio.context.decodeAudioData(data),
-            );
-            if (token === generation) audio.buffers.set(file, decoded);
-          }),
-      ]),
+      Promise.all([prepared.music, prepareEffects(parsed, signal, step)]),
     );
     if (token !== generation) return;
     if (resources.video) {
@@ -848,13 +839,29 @@ export function createPlayerEngine(view) {
     loadHudFonts();
   }
 
-  async function prepareEffects(parsed) {
-    const files = [...new Set(parsed.sfx.map(event => event.file).filter(Boolean))];
-    if (parsed.touchholdSegments.length) files.push("touch_Hold_riser.wav");
-    await Promise.all(files.filter(file => !audio.buffers.has(file)).map(async file => {
-      const response = await fetch(`./sfx/${encodeURIComponent(file)}`);
-      if (!response.ok) throw new Error(`音效缺失：${file}`);
-      audio.buffers.set(file, await audio.context.decodeAudioData(await response.arrayBuffer()));
+  let previewSoundTiming;
+  async function prepareEffects(parsed, signal = abort?.signal ?? lifetime.signal, step = (_kind, _file, operation) => operation()) {
+    const files = new Set(parsed.sfx.map(event => event.file).filter(Boolean));
+    if (parsed.touchholdSegments.length) files.add("touch_Hold_riser.wav");
+    const indexed = new Map(runtimeManifest.files.filter(({ path }) => path.startsWith("sfx/"))
+      .map(file => [file.path, file]));
+    const sounds = [...files].filter(file => !audio.buffers.has(file)).map(file => {
+      const logicalPath = `sfx/${file}`;
+      const compressedPath = logicalPath.replace(/\.wav$/, ".mp3");
+      const compressed = indexed.has(compressedPath);
+      return { file, compressed, path: compressed ? compressedPath : logicalPath };
+    });
+    if (sounds.some(sound => sound.compressed) && !previewSoundTiming)
+      previewSoundTiming = await fetchRuntimeAsset(runtimeAsset(identity, runtimeManifest, "sfx/timing.json"), signal)
+        .then(bytes => JSON.parse(new TextDecoder().decode(bytes)));
+    await Promise.all(sounds.map(async ({ file, path, compressed }) => {
+      const data = await step("sfxRead", file, () =>
+        fetchRuntimeAsset(runtimeAsset(identity, runtimeManifest, path), signal));
+      const timing = compressed ? previewSoundTiming[path.slice("sfx/".length)] : undefined;
+      if (compressed && !timing) throw new Error(`音效时序缺失：${file}`);
+      const decoded = await step("sfxDecode", file, () => decodeSoundEffect(audio.context, data, timing));
+      signal.throwIfAborted();
+      audio.buffers.set(file, decoded);
     }));
   }
   function latencyScene(settings) {
@@ -984,7 +991,7 @@ export function createPlayerEngine(view) {
       media: { hidePv, audioAvailable: Boolean(audio?.track), coverAvailable: Boolean(loadedCover), videoAvailable: Boolean(video.src) },
       maxFps: frameLimiter.maxFps,
       performance: { ...performanceOptions },
-      videoPresentation: coverState ? coverPv.snapshot() : { decoder: videoPresentation.decoder ? "software" : "browser", frames: videoPresentation.frames, timestamp: videoPresentation.timestamp ?? video.currentTime },
+      videoPresentation: coverState && coverPv ? coverPv.snapshot() : { decoder: videoPresentation.decoder ? "software" : "browser", frames: videoPresentation.frames, timestamp: videoPresentation.timestamp ?? video.currentTime },
       pvTimeoutMs,
       loaded: Boolean(chart),
       playing: Boolean(exportPreview?.playing || introAudition?.playing || audio?.playing),
@@ -1169,7 +1176,7 @@ export function createPlayerEngine(view) {
     abort?.abort();
     introAudition?.destroy(); introAudition = null;
     exportPreview?.destroy(); exportPreview = null;
-    mediaCache.clear(); coverPv.clear();
+    mediaCache.clear(); coverPv?.clear();
     if (coverPixelPointer) module._free(coverPixelPointer);
     coverPixelPointer = 0; coverPixelCapacity = 0;
     clearInput();
@@ -1310,6 +1317,7 @@ export function createPlayerEngine(view) {
     const playing = previous?.playing ?? false;
     if (!exportPreviewSaved) exportPreviewSaved = { width: WIDTH, height: HEIGHT, settings: exportCall("miacode_settings") };
     pause();
+    const { exportSettings } = await editorFeatures.videoExport();
     const settings = exportSettings({ ...exportPreviewOptions, ...input,
       ...("resolutionIndex" in input ? { width: input.width, height: input.height } : {}),
       clockCountEnabled: input.clockCountEnabled ?? exportPreviewOptions?.clockCountEnabled ?? true });
@@ -1344,6 +1352,7 @@ export function createPlayerEngine(view) {
     if (video.hidden) await setBackground(loadedCover);
     else if (video.src) call("miacode_external_video", null, ["number"], [1]);
     exportAudioTimeline(plan);
+    const { ExportPreview } = await editorFeatures.exportPreview();
     if (!exportPreview) exportPreview = new ExportPreview({ audio, video,
       frame: second => exportCall("miacode_export_preview_frame", ["number"], [second]),
       still: value => call("miacode_export_still", null, ["number"], [Number(value)]),
@@ -1390,6 +1399,7 @@ export function createPlayerEngine(view) {
           introSaved={second:audio.currentSecond(),playing:audio.playing,videoRate:video.playbackRate};
           pause();
           plan=await prepareExportAssets(settings,new AbortController().signal,true);
+          const { IntroAudition } = await editorFeatures.introAudition();
           introAudition=new IntroAudition({context:audio.context,track:audio.track,video,hidePv:()=>hidePv,
             frame:index=>playbackDiagnostics.measure("wasmTick",()=>exportCall("miacode_export_frame",["number"],[index])),
             still:enabled=>call("miacode_export_still",null,["number"],[Number(enabled)]),
@@ -1415,9 +1425,10 @@ export function createPlayerEngine(view) {
       return introAudition.state();
     }catch(error){await stopIntroAudition();throw error;}
   }
-  function startExport(input = {}) {
+  async function startExport(input = {}) {
     if(!chart)throw new Error("请打开含谱面的项目");
     if(exportJob?.running)throw new Error("视频导出任务运行中");
+    const { encodeVideoExport, exportSettings } = await editorFeatures.videoExport();
     exportSettings(input);
     const job={jobId:randomUuid(),running:true,stage:"preparing",progress:0,controller:new AbortController()};
     exportJob=job;
@@ -1479,7 +1490,7 @@ export function createPlayerEngine(view) {
     setPerformance: async changes => {
       const next = performanceSettings(performanceOptions, changes);
       await videoPresentation.configure(next);
-      try { await coverPv.configure(next); }
+      try { await coverPv?.configure(next); }
       catch (error) { await videoPresentation.configure(performanceOptions); throw error; }
       performanceOptions = next;
       if ("canvasFrameRateMode" in changes && !exportPreview) frameLimiter = new PreviewFrameLimiter(frameRateForMode(next.canvasFrameRateMode));
@@ -1496,7 +1507,7 @@ export function createPlayerEngine(view) {
     setExportPreview,
     exportPreviewActive: () => Boolean(exportPreview),
     introAuditionActive:()=>Boolean(introAudition),
-    getExportCapabilities:exportCapabilities,
+    getExportCapabilities: async input => (await editorFeatures.videoExport()).exportCapabilities(input),
     startExport,
     exportRunning:()=>Boolean(exportJob?.running),
     cancelExport:async()=>{
@@ -1506,6 +1517,7 @@ export function createPlayerEngine(view) {
     },
     getExportStatus:()=>exportJob?{jobId:exportJob.jobId,running:exportJob.running,stage:exportJob.stage,progress:exportJob.progress,message:exportJob.message}:null,
     identity: () => identity,
+    supportsEditing: () => Boolean(editorFeatures) && identity.product !== "preview",
     events: (listener) => {
       sdkEvents = listener;
     },
@@ -1562,7 +1574,7 @@ export function createPlayerEngine(view) {
         throw new Error("封面图片格式或质量无效");
       let state = exportCall("miacode_cover_state");
       if (state.chartFramePlaying) state = exportCall("miacode_cover_command", ["string"], [JSON.stringify({ id: "cover.toggleActiveLayerPlayback", args: {} })]);
-      await coverPv.prepareExport(state);
+      await (await getCoverPv()).prepareExport(state);
       if (!state.outputWidth || !state.outputHeight) throw new Error("请打开封面编辑器");
       const canvas = document.createElement("canvas");
       canvas.width = state.outputWidth; canvas.height = state.outputHeight;
@@ -1667,11 +1679,13 @@ export function createPlayerEngine(view) {
     navigateTimeline: point => JSON.parse(call("miacode_timeline_navigate", "string", ["number", "number"], [point.x, point.y])),
     getTimelineFollow: second => JSON.parse(call("miacode_timeline_follow", "string", ["number"], [second])),
     getDocument: () => JSON.parse(call("miacode_document", "string", [], [])),
-    getAnalysis: language => {
+    getAnalysis: async language => {
       const input = JSON.parse(call("miacode_analysis_input", "string", ["string"], [language || "zh"]));
       if (!input.hasDocument) return { available: false, pending: false, revision: input.revision,
         documentOpenGeneration: input.documentOpenGeneration, difficultyId: input.difficultyId,
         validationRows: [], muriRows: [], syntaxErrorCount: 0, syntaxWarningCount: 0 };
+      const { PreviewAnalysis } = await editorFeatures.analysis();
+      lifetime.signal.throwIfAborted();
       if (!analysis) {
         const client = new PreviewAnalysis(identity, runtimeManifest);
         analysis = client;
@@ -1756,6 +1770,7 @@ export function createPlayerEngine(view) {
     },
     setTheme: theme => { document.documentElement.dataset.theme = theme; view.theme?.(theme); return theme; },
     setCoverComposition: async composition => {
+      const coverPv = await getCoverPv();
       await Promise.all([ensureResourcePack("export"), composition.sourceText ? ensureResourcePack("slides") : null]);
       if (coverState?.chartFramePlaying) exportCall("miacode_cover_state");
       pause();
@@ -1769,6 +1784,7 @@ export function createPlayerEngine(view) {
       return result;
     },
     setCoverChart: async (resources, duration) => {
+      const coverPv = await getCoverPv();
       const [chartBytes] = await Promise.all([
         bytes(resources.maidata), loadChartResources(), ensureResourcePack("export"),
       ]);
@@ -1782,6 +1798,7 @@ export function createPlayerEngine(view) {
     },
     getCoverComposition: () => JSON.parse(call("miacode_cover_state", "string", [], [])),
     coverCommand: async request => {
+      const coverPv = await getCoverPv();
       if (coverState?.chartFramePlaying) exportCall("miacode_cover_state");
       const result = JSON.parse(call("miacode_cover_command", "string", ["string"], [JSON.stringify(request)]));
       if (result.error) throw new Error(result.error);

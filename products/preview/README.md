@@ -22,7 +22,7 @@ npm run dev
 
 ## 嵌入网页
 
-部署同一版本的 `sdk/`、`renderer/`、`ui/` 和 `services/`。基础示例位于 `examples/index.html`。React 组件和外部宿主适配器见 [SDK 发布分支的示例](https://github.com/Team-MiaCode/MiaView_Web/tree/standalone-preview/examples)。
+将同一发行产物的 `sdk/`、`renderer/`、`ui/` 和 `services/` 一起复制到宿主的静态前缀，例如 `/miaview/`。宿主通过 HTTP(S) 导入 `/miaview/sdk/index.mjs`，无需打包插件。静态服务器应使用 JavaScript 和 WebAssembly 的标准 MIME 类型。可直接部署 `miaview-sdk-preview-demo` 整个目录，访问根路径 `index.html` 或 `examples/sdk-preview/index.html`。页面左侧接收外部谱面、音乐、封面及 PV，右侧挂载同一份 SDK。React 组件和外部宿主适配器见仓库中的 `examples/react-preview.jsx` 与 `examples/chart-website-adapter.mjs`。
 
 ```html
 <div id="preview" style="height:min(70dvh, 100vw * 865 / 741)"></div>
@@ -46,7 +46,11 @@ npm run dev
 | --- | --- |
 | `ready` | 渲染器、运行时和面板设置就绪后兑现。加载失败时拒绝 |
 | `load()` | `maidata` 接受正文、File/Blob 或 `{ url }`。`audio`、`cover`、`video` 接受 File/Blob 或 HTTP(S) 资源。成功返回标题、难度和时长 |
+| `setResources({ audio, cover, video })` | 在当前谱面中更新指定的媒体，传入 `null` 可清除对应资源 |
+| `getDocument()` | 读取当前谱面、难度和用于宿主媒体解析的元数据 |
 | `selectDifficulty(id)` | 使用加载结果中的难度 ID，成功后可用 `getState()` 读取当前难度 |
+| `setCanvasSize({ width, height })` | 切换画布尺寸，返回应用后的分辨率 |
+| `setSettings()`、`setPerformance()` | 更新皮肤、HUD、画面及性能选项 |
 | `play()`、`pause()`、`seek(seconds)`、`restart()` | 操作当前谱面，返回预览状态。时间以秒计 |
 | `on(type, listener)` | 返回取消订阅函数。`progress.progress` 取值 0 到 1。`loaded` 在当前谱面加载完成时返回 `ChartInfo`。`error` 提供错误代码和描述。`playing` 在实际开始播放时触发，`elapsedMs` 以毫秒计 |
 | `destroy()` | 移除实例、释放订阅，等待中的调用随实例关闭而拒绝 |
@@ -55,4 +59,4 @@ npm run dev
 
 React 示例通过 `loadResources(chartId, signal)` 查询作品信息，把 `{ id, bgExt, hasVideo, difficulty }` 交给适配器，由适配器映射为 SDK 的四种资源。宿主可通过 `onPlaying(chartId, event)` 接收播放通知。
 
-验证入口为 `npm test`、`npm run check:source` 和 `npm run build:pages`。协议、控件、渲染适配器与原生桥接源码沿用主项目文件名和公共字段。
+编辑、分析、封面合成和导出方法保留 SDK 的调用签名，纯预览发行产物会拒绝这些命令。宿主可处理 Promise 拒绝并保留播放、普通封面显示与媒体替换界面。
