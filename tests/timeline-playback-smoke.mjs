@@ -210,7 +210,98 @@ try {
     const view = editor.workbench.timelineView, scroll = view.scrollValue;
     await new Promise(resolve => setTimeout(resolve, 250)); return { scroll, after: view.scrollValue };
   });
-  assert.equal(fixed.scroll, fixed.after); assert.deepEqual(errors, []);
+  assert.equal(fixed.scroll, fixed.after);
+  console.log("Source follow: paused edits, seek and playback");
+  await page.evaluate(async () => {
+    await editor.preview.pause();
+    await editor.preview.seek(116);
+    await editor.command("timeline.settings", { followPreviewEnabled: true });
+  });
+  const follow = () => page.evaluate(() => {
+    const source = editor.workbench.sourceEditor, state = source.followState;
+    const line = source.renderedLines[source.input.value.slice(0, state?.caret ?? 0).split("\n").length - 1];
+    const painted = [...(CSS.highlights.get(source.followHighlight) || [])][0]?.toString().replaceAll("\u200b", "");
+    return { state, painted, expected: state?.active ? source.input.value.slice(state.start, state.end).replaceAll("\n", "") : "",
+      top: source.input.scrollTop, viewport: source.input.clientHeight, lineTop: line?.top, lineHeight: line?.height };
+  });
+  for (const lineIndex of [112, 8]) {
+    const before = await follow();
+    assert.equal(before.state.active, true);
+    const edit = await page.evaluate(index => {
+      const source = editor.workbench.sourceEditor, input = source.input;
+      const pos = input.value.split("\n").slice(0, index).reduce((sum, line) => sum + line.length + 1, 0) + 2;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(pos, pos);
+      input.scrollTop = source.renderedLines[index].top - 3 * source.lineHeight();
+      return { pos, text: input.value, top: input.scrollTop };
+    }, lineIndex);
+    await page.keyboard.insertText("  ");
+    await page.keyboard.press("Backspace");
+    await page.evaluate(async () => {
+      await editor.workbench.sourceEditor.pending;
+      await editor.getDocument();
+      editor.workbench.sourceEditor.draw();
+    });
+    const afterEdit = await follow();
+    await page.waitForTimeout(250);
+    const afterRefresh = await follow();
+    const text = await source.inputValue();
+    assert.equal(text, edit.text.slice(0, edit.pos) + " " + edit.text.slice(edit.pos));
+    assert.equal(await source.evaluate(input => input.selectionStart), edit.pos + 1);
+    for (const result of [afterEdit, afterRefresh]) {
+      assert.ok(Math.abs(result.top - edit.top) <= result.lineHeight, `Editing line ${lineIndex} keeps its viewport`);
+      assert.equal(result.state.start, before.state.start + Number(edit.pos < before.state.start));
+      assert.equal(result.painted, result.expected);
+      assert.equal(result.painted, before.painted);
+    }
+  }
+  const visible = () => {
+    const { sourceEditor: source } = editor.workbench;
+    const line = source.renderedLines[source.input.value.slice(0, source.followState?.caret ?? 0).split("\n").length - 1];
+    return source.followState?.active && line.top >= source.input.scrollTop
+      && line.top + line.height <= source.input.scrollTop + source.input.clientHeight;
+  };
+  await page.evaluate(() => editor.preview.seek(180));
+  await page.waitForFunction(visible);
+  const selected = await source.evaluate(input => input.selectionStart);
+  const seek = await follow();
+  assert.ok(seek.state.second > 170);
+  await page.evaluate(async () => {
+    await editor.command("timeline.settings", { followPreviewEnabled: false });
+    editor.workbench.sourceEditor.input.scrollTop = 0;
+  });
+  assert.equal((await follow()).state.active, false);
+  await page.evaluate(() => editor.command("timeline.settings", { followPreviewEnabled: true }));
+  await page.waitForFunction(visible);
+  assert.equal(await source.evaluate(input => input.selectionStart), selected);
+  await page.evaluate(() => editor.preview.play());
+  await page.waitForFunction(second => {
+    const source = editor.workbench.sourceEditor, state = source.followState;
+    const line = source.renderedLines[source.input.value.slice(0, state?.caret ?? 0).split("\n").length - 1];
+    return state?.second > second && Math.abs(line.top + line.height / 2 - source.input.scrollTop - source.input.clientHeight / 2) <= 1;
+  }, seek.state.second);
+  await page.evaluate(() => editor.preview.pause());
+  await page.evaluate(async () => {
+    const getFollow = editor.preview.getTimelineFollow;
+    editor.preview.getTimelineFollow = async second => {
+      const state = await getFollow(second);
+      if (second === 100) return new Promise(resolve => { window.releaseOlderFollow = () => resolve(state); });
+      return state;
+    };
+    await editor.preview.seek(100);
+  });
+  await page.waitForFunction(() => typeof window.releaseOlderFollow === "function");
+  await page.evaluate(() => editor.preview.seek(150));
+  await page.waitForFunction(() => editor.workbench.sourceEditor.followState?.second > 140);
+  await page.evaluate(async () => {
+    window.releaseOlderFollow();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  });
+  assert.ok((await follow()).state.second > 140, "A late follow response cannot replace the newer seek");
+  await page.evaluate(() => { editor.preview.navigateTimeline = async () => ({ resolved: false }); });
+  await page.evaluate(() => editor.command("timeline.navigateAtPoint", { second: 0 }));
+  assert.equal(await source.evaluate(input => input.selectionStart), selected);
+  assert.deepEqual(errors, []);
   console.log("Timeline follows v2's fractional centered playback at four zoom/frame-rate settings, three playback rates, pause and follow-off");
 } finally {
   clearTimeout(deadline);

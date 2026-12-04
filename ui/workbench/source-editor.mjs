@@ -136,6 +136,7 @@ export class SourceEditor {
       selectionDirection: input.selectionDirection, scrollTop: input.scrollTop, scrollLeft: input.scrollLeft };
   }
   setDocument(generation, difficulty, text) {
+    if (this.generation !== generation || this.bufferKey !== difficulty) this.setFollowState({ active: false });
     if (this.generation !== generation) { this.buffers.clear(); this.history = null; this.bufferKey = null; this.generation = generation; }
     if (this.bufferKey !== difficulty) {
       this.history?.remember(this.capture()); this.history?.breakGroup();
@@ -222,6 +223,7 @@ export class SourceEditor {
     this.drawFrame = requestAnimationFrame(() => { this.drawFrame = 0; this.draw(); });
   }
   draw() {
+    this.shiftFollow();
     const viewportStyle = getComputedStyle(this.viewport);
     const width = parseFloat(viewportStyle.width), height = parseFloat(viewportStyle.height);
     if (!width || !height) return;
@@ -289,7 +291,7 @@ export class SourceEditor {
     this.drawOverviewMarks();
     this.scroll();
     this.updateSelectionHighlight(true);
-    if (this.followState) this.setFollowState(this.followState, true);
+    if (this.followState?.active) this.setFollowState(this.followState, { force: true });
   }
   restoreHighlights() {
     // Removing the editor from the page collapses its live ranges.
@@ -416,10 +418,35 @@ export class SourceEditor {
     range.setStart(from.node, from.offset); range.setEnd(to.node, to.offset);
     highlight.add(range);
   }
-  setFollowState(state, force = false) {
+  shiftFollow(start, end, length) {
+    const before = this.followText, text = this.followText = this.input.value;
+    const state = this.followState;
+    if (!state?.active || before === undefined || before === text) return;
+    if (start === undefined) {
+      start = 0;
+      while (start < Math.min(before.length, text.length) && before[start] === text[start]) ++start;
+      end = before.length;
+      let replacementEnd = text.length;
+      while (end > start && replacementEnd > start && before[end - 1] === text[replacementEnd - 1]) {
+        --end;
+        --replacementEnd;
+      }
+      length = replacementEnd - start;
+    }
+    const shift = (position, endOfSpan = false) => {
+      if (position < start || position === start && endOfSpan) return position;
+      const next = position >= end ? position + length - (end - start) : start + Math.min(position - start, length);
+      return Math.max(0, Math.min(text.length, next));
+    };
+    const from = shift(state.start);
+    this.followState = { ...state, start: from, end: Math.max(from, shift(state.end, true)), caret: shift(state.caret) };
+  }
+  setFollowState(state, { force = false, reveal = false, center = false } = {}) {
     const previous = this.followState;
     this.followState = state;
-    if (!force && previous?.active === state.active && previous?.start === state.start && previous?.end === state.end && previous?.caret === state.caret) return;
+    const changed = previous?.active !== state.active || previous?.start !== state.start || previous?.end !== state.end || previous?.caret !== state.caret;
+    if (reveal && state.active && (!center || changed)) this.revealPosition(state.caret, center);
+    if (!force && !changed) return;
     CSS.highlights.delete(this.followHighlight);
     if (!state.active) return;
     const start = this.textPoint(state.start), end = this.textPoint(state.end);
@@ -427,14 +454,14 @@ export class SourceEditor {
     const range = document.createRange();
     range.setStart(start.node, start.offset); range.setEnd(end.node, end.offset);
     CSS.highlights.set(this.followHighlight, new Highlight(range));
-    if (state.reveal) this.revealPosition(state.caret);
   }
-  revealPosition(position) {
+  revealPosition(position, center = false) {
     const index = this.input.value.slice(0, position).split("\n").length - 1;
     const line = this.renderedLines?.[index];
     if (!line) return;
     const top = line.top;
-    if (top < this.input.scrollTop) this.input.scrollTop = top;
+    if (center) this.input.scrollTop = top + (line.height - this.input.clientHeight) / 2;
+    else if (top < this.input.scrollTop) this.input.scrollTop = top;
     else if (top + line.height > this.input.scrollTop + this.input.clientHeight)
       this.input.scrollTop = top + line.height - this.input.clientHeight;
     this.scroll();
@@ -490,6 +517,7 @@ export class SourceEditor {
         // Compact preview keeps the source hidden while touch input edits it.
         this.input.setRangeText(transaction.replacementText, transaction.replacementStart, transaction.replacementEnd);
       }
+      this.shiftFollow(transaction.replacementStart, transaction.replacementEnd, transaction.replacementText.length);
     }
     this.input.setSelectionRange(Math.min(transaction.anchor, transaction.position), Math.max(transaction.anchor, transaction.position), transaction.anchor > transaction.position ? "backward" : "forward");
     if (transaction.hasEdit) this.input.dispatchEvent(new InputEvent("input", { inputType: inputType === "composition" ? "insertCompositionText" : inputType }));

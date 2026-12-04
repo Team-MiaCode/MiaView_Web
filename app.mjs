@@ -247,12 +247,32 @@ export function createWorkbench(container, options = {}) {
     horizontalScrollValue: 0, cursorSeconds: 0, playbackEntrySeconds: 0 };
   workbench.timelineControls.update(timelineOptions);
   workbench.timelineView.followProgressEnabled = timelineOptions.followProgressEnabled;
-  async function updateTimelineFollow(second) {
+  let followSequence = 0, followRequest, followSecond, timelineNavigation = 0;
+  function resetTimelineFollow() {
+    ++followSequence;
+    followRequest = followSecond = undefined;
+    workbench.sourceEditor.setFollowState({ active: false });
+  }
+  async function updateTimelineFollow(second, { reveal = false, center = false } = {}) {
     const doc = workbench.documentSession;
     if (!timelineOptions.followPreviewEnabled || !doc.hasDocument || loadingDocument || latencyPage) return;
-    const state = await preview.getTimelineFollow(second);
-    if (doc !== workbench.documentSession || !timelineOptions.followPreviewEnabled || loadingDocument) return;
-    workbench.sourceEditor.setFollowState({ ...state, reveal: true });
+    const source = workbench.sourceEditor;
+    const { revision, documentOpenGeneration, activeDifficultyId } = doc;
+    const text = source.input.value;
+    if (text !== editorText(doc.chartText)) return;
+    const matches = snapshot => snapshot.revision === revision && snapshot.documentOpenGeneration === documentOpenGeneration
+      && snapshot.activeDifficultyId === activeDifficultyId;
+    if (!reveal && followRequest?.reveal && matches(followRequest)) return;
+    const sequence = ++followSequence;
+    followRequest = { revision, documentOpenGeneration, activeDifficultyId, reveal };
+    try {
+      const state = await preview.getTimelineFollow(second);
+      if (sequence !== followSequence || !matches(workbench.documentSession) || source.input.value !== text
+        || !timelineOptions.followPreviewEnabled || loadingDocument || latencyPage) return;
+      source.setFollowState(state, { reveal, center });
+    } finally {
+      if (sequence === followSequence) followRequest = undefined;
+    }
   }
   async function refreshTimeline() {
     if (!preview) return;
@@ -280,6 +300,7 @@ export function createWorkbench(container, options = {}) {
     if (sequence !== timelineSequence) return;
     workbench.documentSession.timelineSceneState = state;
     workbench.timelineView.setState(state);
+    if (!workbench.previewTransport.state.playing) await updateTimelineFollow(workbench.previewTransport.state.currentTime);
   }
   const canvasResize = new ResizeObserver(() => { void fitCanvas().catch(error => workbench.status(error.message)); });
   async function fitCanvas() {
@@ -411,7 +432,16 @@ export function createWorkbench(container, options = {}) {
       workbench.timelineView.setPlayback(state);
       if (!state.playing && !workbench.timelineView.interacting && workbench.timelineView.scrollValue !== undefined)
         timelineOptions.horizontalScrollValue = workbench.timelineView.scrollValue;
-      void updateTimelineFollow(state.currentTime).catch(error => workbench.status(error.message));
+      if (state.playing && state.currentTime !== followSecond) {
+        followSecond = state.currentTime;
+        void updateTimelineFollow(state.currentTime, { reveal: true, center: true }).catch(error => workbench.status(error.message));
+      }
+    });
+    preview.on("seeked", ({ currentTime }) => {
+      const moved = currentTime !== followSecond;
+      followSecond = currentTime;
+      if (!timelineNavigation && moved)
+        void updateTimelineFollow(currentTime, { reveal: true }).catch(error => workbench.status(error.message));
     });
     preview.on("playbackChanged", playback => workbench.previewTransport.update({ playback }));
     return preview.ready.then(async () => {
@@ -458,7 +488,7 @@ export function createWorkbench(container, options = {}) {
     const onPage = Boolean(project && doc.hasDocument && !loadingDocument && viewState.activeEditorKey === "latency");
     if (onPage === latencyPage) return;
     latencyPage = onPage;
-    if (onPage) workbench.sourceEditor.setFollowState({ active: false });
+    if (onPage) resetTimelineFollow();
     latencyPending = preview.setLatency({ onPage, bpm: doc.bpm || 120, offsetSeconds: doc.offsetSeconds || 0 }).then(async state => {
       if (state.latency.onPage !== latencyPage) return;
       applyPlaybackState(state); await refreshTimeline();
@@ -498,6 +528,7 @@ export function createWorkbench(container, options = {}) {
     await flushRecovery();
     const sequence = ++loadSequence;
     loadingDocument = true;
+    resetTimelineFollow();
     updateAuthoringContext();
     workbench.sourceEditor.input.readOnly = true;
     workbench.status("读取谱面");
@@ -557,8 +588,8 @@ export function createWorkbench(container, options = {}) {
     exportOutput = {};
     viewState.setPreference("lastSessionProjectId", project.id);
     coverOutputHandle = null;
-    workbench.sourceEditor.setFollowState({ active: false });
     workbench.setDocument({ ...session, ...mediaSnapshot(snapshot) });
+    followSecond = playback.currentTime;
     scheduleAnalysis();
     viewState.openEditor(activeEditorKey);
     applyPlaybackState(playback);
@@ -1094,8 +1125,12 @@ export function createWorkbench(container, options = {}) {
       }
       if (Object.hasOwn(args, "followProgressEnabled")) workbench.timelineView.followProgressEnabled = args.followProgressEnabled;
       workbench.timelineControls.update(timelineOptions);
-      if (args.followPreviewEnabled === false) workbench.sourceEditor.setFollowState({ active: false });
-      else if (args.followPreviewEnabled) await updateTimelineFollow(workbench.previewTransport.state.currentTime);
+      if (args.followPreviewEnabled === false) resetTimelineFollow();
+      else if (args.followPreviewEnabled) {
+        const { currentTime, playing } = workbench.previewTransport.state;
+        followSecond = currentTime;
+        await updateTimelineFollow(currentTime, { reveal: true, center: playing });
+      }
       return refreshTimeline();
     }
     if (id === "timeline.pause") return pausePlayback();
@@ -1139,10 +1174,16 @@ export function createWorkbench(container, options = {}) {
         await refreshTimeline();
       }
       const target = await preview.navigateTimeline({ ...args, y: 0 });
-      await preview.seek(second);
+      ++followSequence;
+      followRequest = undefined;
+      ++timelineNavigation;
+      try {
+        const state = await preview.seek(second);
+        followSecond = state.currentTime;
+      } finally { --timelineNavigation; }
       if (!latencyPage) {
         viewState.openEditor(`difficulty:${workbench.documentSession.activeDifficultyId}`);
-        workbench.sourceEditor.jumpToPosition(target.resolved ? target.position : 0);
+        if (target.resolved) workbench.sourceEditor.jumpToPosition(target.position);
       }
       timelineOptions.cursorSeconds = target.resolved ? target.second : 0;
       timelineOptions.horizontalScrollValue = timelineCenteredScroll(scene, workbench.previewTransport.state.currentTime);
@@ -1202,6 +1243,7 @@ export function createWorkbench(container, options = {}) {
       await flushRecovery();
       const result = await preview.documentCommand("document.close", { documentOpenGeneration: workbench.documentSession.documentOpenGeneration });
       project = null; viewState.setPreference("lastSessionProjectId", null); applyDocument(result.document);
+      resetTimelineFollow();
       exportOutput = {};
       coverOutputHandle = null;
       viewState.openEditorTabs = ["welcome"]; viewState.editorHistory = []; viewState.openEditor("welcome");
@@ -1320,6 +1362,7 @@ export function createWorkbench(container, options = {}) {
       await editPending;
       await pausePlayback();
       if (args.difficulty !== workbench.documentSession.activeDifficultyId) await preview.selectDifficulty(args.difficulty);
+      resetTimelineFollow();
       applyDocument(await preview.getDocument());
       viewState.openEditor(`difficulty:${args.difficulty}`);
       applyPlaybackState(await preview.getState());
