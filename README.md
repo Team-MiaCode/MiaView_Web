@@ -6,7 +6,7 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器与实时预览系统，�
 
 | 入口 | 说明 | 在线地址 |
 | --- | --- | --- |
-| 播放器 SDK 接入站 | 在线试播示例谱面或本地谱面、切换难度与画幅、查阅完整 SDK 属性表 | [https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html](https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html) |
+| 播放器 SDK 接入站 | 在线试播示例谱面或本地谱面、切换难度与画幅、查阅完整 SDK 属性表（兼容旧入口 `/standalone-preview/examples/sdk-preview/index.html`） | [https://team-miacode.github.io/MiaView_Web/feature/examples/sdk-preview/index.html](https://team-miacode.github.io/MiaView_Web/feature/examples/sdk-preview/index.html) |
 | 独立播放器 | 轻量独立谱面预览页，仅含播放与本地文件载入 | [https://team-miacode.github.io/MiaView_Web/feature/preview/](https://team-miacode.github.io/MiaView_Web/feature/preview/) |
 | 完整版编辑器 | 含 Simai 编辑、时间轴、无理检测、封面制作与视频导出 | [https://team-miacode.github.io/MiaView_Web/feature/editor/](https://team-miacode.github.io/MiaView_Web/feature/editor/) |
 | 主站预览 | `main` 分支稳定版在线预览 | [https://team-miacode.github.io/MiaView_Web/](https://team-miacode.github.io/MiaView_Web/) |
@@ -29,8 +29,7 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器与实时预览系统，�
 | --- | --- |
 | `miaview-pages` | 部署包含工作台、独立预览和 SDK 示例的完整静态站 |
 | `miaview-editor` | 独立运行或嵌入编辑器，包含编辑器 SDK 和预览 SDK |
-| `miaview-preview-standalone` | 独立运行或嵌入播放器，包含预览 SDK |
-| `miaview-preview-static` | 预压缩后的独立播放器静态包（用于静态托管） |
+| `miaview-preview-static` | 预压缩后的独立播放器静态包（用于静态托管与嵌入播放器 SDK） |
 | `miaview-sdk-preview-demo` | 播放器 SDK 接入演示站，包含根入口 `index.html`、示例谱面与 SDK 属性表 |
 | `miaview-preview` | 获取与源码提交对应的 `renderer/`，用于本地开发，也包含工作台和配套 SDK 目录 |
 
@@ -39,7 +38,7 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器与实时预览系统，�
 ## SDK 接入
 
 - **编辑器 SDK**：使用 `sdk/editor.mjs` 中的 `createEditor()`，将 `miaview-editor` 解压后的目录部署到静态前缀（如下例 `./miaview/`）。
-- **播放器 SDK**：使用 `sdk/index.mjs` 中的 `createPreview()`，从同一份 `miaview-preview-standalone` 部署 `sdk/`、`renderer/`、`ui/` 和 `services/`。内置接入演示页源码位于 [examples/sdk-preview/index.html](examples/sdk-preview/index.html)，执行 `npm run build:sdk-preview-demo` 后会在输出根目录同时生成 `index.html`。
+- **播放器 SDK**：使用 `sdk/index.mjs` 中的 `createPreview()`，从同一份 `miaview-preview-static` 部署 `sdk/`、`renderer/`、`ui/` 和 `services/`。内置接入演示页源码位于 [examples/sdk-preview/index.html](examples/sdk-preview/index.html)，执行 `npm run build:sdk-preview-demo` 后会在输出根目录同时生成 `index.html`。
 
 TypeScript 类型声明与入口文件同名，纯静态部署使用 `diagnostics: false`。跨域接入时，静态服务器需允许宿主加载模块，渲染器页面需允许宿主嵌入，媒体服务器需允许渲染器来源读取资源。
 
@@ -60,7 +59,7 @@ TypeScript 类型声明与入口文件同名，纯静态部署使用 `diagnostic
 ```
 
 - 编辑器读写接口见 [编辑器 SDK 类型](sdk/editor.d.mts) 与 [工作台命令](docs/WEB_EDITOR_COMMANDS_ZH.md)，完整示例见 [examples/editor-demo.mjs](examples/editor-demo.mjs)。
-- 播放器接入详情见 [预览 SDK 接入指南](https://github.com/Team-MiaCode/MiaView_Web/blob/standalone-preview/docs/PREVIEW_SDK_INTEGRATION_ZH.md)、[预览 SDK 类型](sdk/index.d.mts) 与 [standalone-preview 分支](https://github.com/Team-MiaCode/MiaView_Web/tree/standalone-preview)。
+- 播放器接入详情见 [预览 SDK 接入指南](docs/PREVIEW_SDK_INTEGRATION_ZH.md)、[预览 SDK 类型](sdk/index.d.mts)、[React 示例](examples/react-preview.jsx)与[网站资源适配器](examples/chart-website-adapter.mjs)。
 
 ## 本地开发
 

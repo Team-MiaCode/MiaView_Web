@@ -105,13 +105,6 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
-          name: miaview-preview-standalone
-          path: build-devtools/products/preview
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
           name: miaview-preview-static
           path: build-devtools/preview-static
           if-no-files-found: error
@@ -388,23 +381,16 @@ jobs:
         with:
           name: miaview-alternate-pages
           path: build-devtools/alternate
-      - uses: actions/checkout@v4
-        with:
-          ref: standalone-preview
-          path: build-devtools/sdk-release
-          persist-credentials: false
       - name: Compose main, feature and SDK preview sites
         env:
           CURRENT_SHA: ${{ needs.build-preview.outputs.source_sha }}
         run: |
           alternate_sha=$(cat build-devtools/alternate/source-revision.txt)
-          SDK_PREVIEW_SHA=$(git -C build-devtools/sdk-release rev-parse HEAD)
-          export SDK_PREVIEW_SHA
           rm build-devtools/alternate/source-revision.txt
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/sdk-release build-devtools/deploy
+            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/deploy
           else
-            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/sdk-release build-devtools/deploy
+            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/deploy
           fi
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -475,11 +461,6 @@ jobs:
           run-id: ${{ inputs.editor_run_id }}
           name: github-pages
           path: build-devtools/validated-editor
-      - uses: actions/checkout@v4
-        with:
-          ref: standalone-preview
-          path: build-devtools/sdk-release
-          persist-credentials: false
       - name: Compose the validated editor and SDK sites
         env:
           FEATURE_SHA: ${{ steps.source.outputs.editor_sha }}
@@ -508,8 +489,7 @@ jobs:
             echo "The validated deployment does not contain the current Main revision" >&2
             exit 1
           fi
-          SDK_PREVIEW_SHA=$(git -C build-devtools/sdk-release rev-parse HEAD)
-          MAIN_SHA="$MAIN_SHA" SDK_PREVIEW_SHA="$SDK_PREVIEW_SHA" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/sdk-release build-devtools/deploy
+          MAIN_SHA="$MAIN_SHA" FEATURE_SHA="$FEATURE_SHA" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/deploy
       - uses: actions/upload-pages-artifact@v4
         with:
           path: build-devtools/deploy

@@ -4,7 +4,7 @@
 
 ## 在线使用
 
-- 播放器 SDK 接入站：[https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html](https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html)
+- 播放器 SDK 接入站：[https://team-miacode.github.io/MiaView_Web/feature/examples/sdk-preview/index.html](https://team-miacode.github.io/MiaView_Web/feature/examples/sdk-preview/index.html)
 - 独立播放器：[https://team-miacode.github.io/MiaView_Web/feature/preview/](https://team-miacode.github.io/MiaView_Web/feature/preview/)
 - 完整版编辑器：[https://team-miacode.github.io/MiaView_Web/feature/editor/](https://team-miacode.github.io/MiaView_Web/feature/editor/)
 - 线上部署记录：[https://team-miacode.github.io/MiaView_Web/deployment.json](https://team-miacode.github.io/MiaView_Web/deployment.json)

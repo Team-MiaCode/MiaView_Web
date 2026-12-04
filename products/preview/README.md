@@ -22,7 +22,7 @@ npm run dev
 
 ## 嵌入网页
 
-将同一发行产物的 `sdk/`、`renderer/`、`ui/` 和 `services/` 一起复制到宿主的静态前缀，例如 `/miaview/`。宿主通过 HTTP(S) 导入 `/miaview/sdk/index.mjs`，无需打包插件。静态服务器应使用 JavaScript 和 WebAssembly 的标准 MIME 类型。可直接部署接入 demo 整个目录，再打开 `examples/sdk-preview/index.html`。页面左侧接收外部谱面、音乐、封面及 PV，右侧挂载同一份 SDK。React 组件和外部宿主适配器见 [SDK 发布分支的示例](https://github.com/Team-MiaCode/MiaView_Web/tree/standalone-preview/examples)。
+将同一发行产物的 `sdk/`、`renderer/`、`ui/` 和 `services/` 一起复制到宿主的静态前缀，例如 `/miaview/`。宿主通过 HTTP(S) 导入 `/miaview/sdk/index.mjs`，无需打包插件。静态服务器应使用 JavaScript 和 WebAssembly 的标准 MIME 类型。可直接部署 `miaview-sdk-preview-demo` 整个目录，访问根路径 `index.html` 或 `examples/sdk-preview/index.html`。页面左侧接收外部谱面、音乐、封面及 PV，右侧挂载同一份 SDK。React 组件和外部宿主适配器见仓库中的 `examples/react-preview.jsx` 与 `examples/chart-website-adapter.mjs`。
 
 ```html
 <div id="preview" style="height:min(70dvh, 100vw * 865 / 741)"></div>
