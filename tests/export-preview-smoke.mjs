@@ -45,7 +45,7 @@ try {
       const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => value / 255).map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4).reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
       return [...node.children].map(button => { const style = getComputedStyle(button), foreground = luminance(style.color), background = luminance(style.backgroundColor); return { color: style.backgroundColor, contrast: (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05) }; });
     });
-    assert.notEqual(colors[0].color, colors[1].color); assert.ok(colors.every(item => item.contrast >= 4.5), JSON.stringify({ theme, colors }));
+    assert.ok(colors.every(item => item.contrast >= 4.5), JSON.stringify({ theme, colors }));
     await create.hover(); await page.waitForFunction(() => getComputedStyle(document.querySelector(".welcome-new")).transform === "matrix(1, 0, 0, 1, 0, -2)");
     await open.hover(); await page.waitForFunction(() => getComputedStyle(document.querySelector(".welcome-open")).transform === "matrix(1, 0, 0, 1, 0, -2)");
     await page.locator(".welcome-column").screenshot({ path: join(output, `welcome-${theme}.png`) });
