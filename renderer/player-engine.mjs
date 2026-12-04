@@ -8,6 +8,7 @@ import {
   fetchRuntimeAsset,
   registerRuntimeResource,
 } from "./runtime.mjs";
+import { decodeSoundEffect } from "./sfx-decode.mjs";
 import { pvTimeoutFromSearch } from "./pv-timeout.mjs";
 import { httpUrl } from "./protocol.mjs";
 import { DEFAULT_RESOLUTION, resolutionFromSearch, canvasResolution } from "./resolution.mjs";
@@ -838,18 +839,27 @@ export function createPlayerEngine(view) {
     loadHudFonts();
   }
 
+  let previewSoundTiming;
   async function prepareEffects(parsed, signal = abort?.signal ?? lifetime.signal, step = (_kind, _file, operation) => operation()) {
     const files = new Set(parsed.sfx.map(event => event.file).filter(Boolean));
     if (parsed.touchholdSegments.length) files.add("touch_Hold_riser.wav");
     const indexed = new Map(runtimeManifest.files.filter(({ path }) => path.startsWith("sfx/"))
       .map(file => [file.path, file]));
-    await Promise.all([...files].filter(file => !audio.buffers.has(file)).map(async file => {
+    const sounds = [...files].filter(file => !audio.buffers.has(file)).map(file => {
       const logicalPath = `sfx/${file}`;
       const compressedPath = logicalPath.replace(/\.wav$/, ".mp3");
-      const path = indexed.has(compressedPath) ? compressedPath : logicalPath;
+      const compressed = indexed.has(compressedPath);
+      return { file, compressed, path: compressed ? compressedPath : logicalPath };
+    });
+    if (sounds.some(sound => sound.compressed) && !previewSoundTiming)
+      previewSoundTiming = await fetchRuntimeAsset(runtimeAsset(identity, runtimeManifest, "sfx/timing.json"), signal)
+        .then(bytes => JSON.parse(new TextDecoder().decode(bytes)));
+    await Promise.all(sounds.map(async ({ file, path, compressed }) => {
       const data = await step("sfxRead", file, () =>
         fetchRuntimeAsset(runtimeAsset(identity, runtimeManifest, path), signal));
-      const decoded = await step("sfxDecode", file, () => audio.context.decodeAudioData(data));
+      const timing = compressed ? previewSoundTiming[path.slice("sfx/".length)] : undefined;
+      if (compressed && !timing) throw new Error(`音效时序缺失：${file}`);
+      const decoded = await step("sfxDecode", file, () => decodeSoundEffect(audio.context, data, timing));
       signal.throwIfAborted();
       audio.buffers.set(file, decoded);
     }));

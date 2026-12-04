@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { appendFileSync, copyFileSync, unlinkSync } from "node:fs";
+import { appendFileSync, copyFileSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const previewRuntimeDirectories = ["sdk", "renderer", "ui", "services"];
@@ -26,7 +26,9 @@ export const compressedSounds = [
   "break", "break_slide", "slide", "slide_break_slide", "slide_break_start", "touch_hanabi", "touch_Hold_riser",
 ];
 export const rawPreviewSounds = ["answer", "break_tap", "clock", "tap_ex", "tap_perfect", "touch"];
+export const previewSoundTiming = "sfx/timing.json";
 export const previewSounds = [
+  previewSoundTiming,
   ...compressedSounds.map(name => "sfx/" + name + ".mp3"),
   ...rawPreviewSounds.map(name => "sfx/" + name + ".wav"),
 ];
@@ -52,8 +54,27 @@ export async function bundlePreviewVideo(sourceRenderer, targetRenderer) {
     "See video-demux-license.md. Corresponding source: https://github.com/Vanilagy/mediabunny/tree/v1.61.4\n");
 }
 
+function readWaveTiming(path) {
+  const wave = readFileSync(path);
+  if (wave.toString("ascii", 0, 4) !== "RIFF" || wave.toString("ascii", 8, 12) !== "WAVE")
+    throw new Error("Invalid WAV: " + path);
+  let format;
+  for (let offset = 12; offset + 8 <= wave.length;) {
+    const chunk = wave.toString("ascii", offset, offset + 4);
+    const length = wave.readUInt32LE(offset + 4), start = offset + 8;
+    if (start + length > wave.length) break;
+    if (chunk === "fmt " && length >= 16)
+      format = { sampleRate: wave.readUInt32LE(start + 4), blockAlign: wave.readUInt16LE(start + 12) };
+    if (chunk === "data" && format?.blockAlign && format.sampleRate && length % format.blockAlign === 0)
+      return { frames: length / format.blockAlign, sampleRate: format.sampleRate };
+    offset = start + length + (length % 2);
+  }
+  throw new Error("Invalid WAV sample layout: " + path);
+}
+
 export async function compressPreviewSounds(renderer) {
   const { default: ffmpeg } = await import("@ffmpeg-installer/ffmpeg");
+  const timings = {};
   for (const name of compressedSounds) {
     const wav = join(renderer, "sfx", name + ".wav");
     const mp3 = join(renderer, "sfx", name + ".mp3");
@@ -63,6 +84,9 @@ export async function compressPreviewSounds(renderer) {
     ], { encoding: "utf8" });
     if (result.error || result.status !== 0)
       throw new Error("音效转码失败 " + name + ": " + (result.error?.message ?? result.stderr.trim()));
+    // Pinned libmp3lame emits 576 encoder samples plus 529 decoder samples of lead-in.
+    timings[name + ".mp3"] = { ...readWaveTiming(wav), leadingFrames: 1105 };
     unlinkSync(wav);
   }
+  writeFileSync(join(renderer, previewSoundTiming), JSON.stringify(timings) + "\n");
 }

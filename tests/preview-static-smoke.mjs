@@ -233,6 +233,8 @@ async function measureAudio(page, origin) {
   return page.evaluate(async inputs => {
     const Offline = window.OfflineAudioContext ?? window.webkitOfflineAudioContext;
     const context = new Offline(2, 48000, 48000);
+    const { decodeSoundEffect } = await import("/renderer/sfx-decode.mjs");
+    const timings = await fetch("/renderer/sfx/timing.json").then(response => response.json());
     const onset = buffer => {
       const samples = Array.from({ length: buffer.numberOfChannels }, (_, channel) => buffer.getChannelData(channel));
       const step = buffer.sampleRate / 1000;
@@ -250,7 +252,7 @@ async function measureAudio(page, origin) {
       if (!response.ok) throw new Error("Missing transcode: " + name);
       const [wav, mp3] = await Promise.all([
         context.decodeAudioData(Uint8Array.from(atob(baseline), char => char.charCodeAt(0)).buffer),
-        context.decodeAudioData(await response.arrayBuffer()),
+        decodeSoundEffect(context, await response.arrayBuffer(), timings[name + ".mp3"]),
       ]);
       return { name, onsetMs: onset(mp3) - onset(wav), durationMs: (mp3.length - wav.length) * 1000 / wav.sampleRate };
     }));
