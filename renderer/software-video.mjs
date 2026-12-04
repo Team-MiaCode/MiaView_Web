@@ -2,7 +2,7 @@
 // playback reuses the decoder; seeking starts a new cursor at the target frame.
 export class SoftwareVideoFrames {
   static async open(blob) {
-    const media = await import("./vendor/mediabunny/index.mjs");
+    const media = await import("./video-demux.mjs");
     const input = new media.Input({ source: new media.BlobSource(blob), formats: media.ALL_FORMATS });
     const frames = new SoftwareVideoFrames(input);
     try {

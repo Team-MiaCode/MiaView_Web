@@ -70,10 +70,16 @@ jobs:
           .deps/emsdk/emsdk install "$version"
           .deps/emsdk/emsdk activate "$version"
       - run: npm run build:native && npm run check:source
-      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser && npm run test:ui && npm run test:pages
       - run: npm run build:pages && npm run sync:products -- --runtime && npm run check:products
+      - run: npm run build:preview-static
+      - uses: actions/checkout@v4
+        with:
+          ref: 02e45c1827b925e5174a0745c074a933c2439750
+          path: build-devtools/sdk-demo-source
+      - run: npm run build:sdk-preview-demo -- build-devtools/products/preview build-devtools/sdk-preview-demo build-devtools/sdk-demo-source
       - name: Validate feature Pages prefix
         env:
           MIACODE_PAGES_PREFIX: /MiaView_Web/feature/
@@ -110,6 +116,18 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
+          name: miaview-preview-static
+          path: build-devtools/preview-static
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miaview-sdk-preview-demo
+          path: build-devtools/sdk-preview-demo
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
           name: miaview-pages
           path: build-devtools/pages
           if-no-files-found: error
@@ -119,6 +137,50 @@ jobs:
         with:
           name: preview-screenshots
           path: artifacts/ui
+
+  lightweight-preview-acceptance:
+    needs: build-preview
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-preview
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-preview-static
+          path: build-devtools/preview-static
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-sdk-preview-demo
+          path: build-devtools/sdk-preview-demo
+      - run: printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Set up audio output
+        run: |
+          sudo apt-get install -y pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=miaview_test rate=48000
+          pactl set-default-sink miaview_test
+      - name: Validate the static player and SDK demo
+        env:
+          MIACODE_BROWSER: ${{ matrix.browser }}
+        run: xvfb-run --auto-servernum npm run test:preview-static
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lightweight-preview-${{ matrix.browser }}
+          path: build-devtools/preview-validation
+          retention-days: 14
 
   functional-acceptance:
     needs: build-preview
@@ -190,7 +252,7 @@ jobs:
       - name: Use Ubuntu HTTPS package mirror
         run: printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
       - run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dri mesa-utils xvfb
-      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: npm ci
       - run: npx playwright install --with-deps chromium firefox webkit chrome msedge
       - name: Configure UI audio output
         run: |

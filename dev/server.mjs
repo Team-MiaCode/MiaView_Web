@@ -86,7 +86,7 @@ export function staticServer(
       let servedPath = path;
       let encoding;
       // Ranges refer to original media bytes, never compressed sidecars.
-      if (!req.headers.range && /\.(wasm|js)$/.test(path)) {
+      if (!req.headers.range && /\.(wasm|js|rcc)$/.test(path)) {
         const preferences = new Map(
           (req.headers["accept-encoding"] ?? "").split(",").map((part) => {
             const [name, quality] = part.trim().split(";q=");

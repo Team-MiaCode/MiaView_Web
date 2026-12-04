@@ -27,6 +27,10 @@
   ],
   "scripts": {
     "build:pages": "node scripts/build-pages.mjs",
+    "build:sdk-preview-demo": "node scripts/build-sdk-preview-demo.mjs",
+    "build:preview-static": "node scripts/build-preview-static.mjs",
+    "check:preview-static": "node scripts/verify-preview-static.mjs",
+    "test:preview-static": "node tests/preview-static-smoke.mjs",
     "dev": "node scripts/serve.mjs",
     "test": "node --test tests/*.spec.mjs",
     "check": "node scripts/verify.mjs",
@@ -108,6 +112,8 @@
     "mediabunny": "1.61.4"
   },
   "devDependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "esbuild": "0.28.2",
     "playwright": "1.62.1",
     "typescript": "5.9.3"
   }

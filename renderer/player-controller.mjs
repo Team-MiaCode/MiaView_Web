@@ -1,6 +1,12 @@
 import { normalizeChart, normalizeResources, normalizeSettings, normalizeSkinFiles, difficultyId, commands, previewTheme } from "./protocol.mjs";
 import { performanceSettings } from "./performance-settings.mjs";
 
+const editingCommands = new Set([
+  "setIntroAudition", "setExportPreview", "getExportCapabilities", "startExport", "cancelExport", "getExportStatus",
+  "getAnalysis", "getDocumentSaveText", "editorCommand", "getTimeline", "navigateTimeline", "getTimelineFollow",
+  "setCoverComposition", "setCoverChart", "getCoverComposition", "coverCommand", "importCoverImage", "exportCover",
+]);
+
 // The single command boundary used by both component controls and the SDK.
 export function createPlayerController(engine) {
   let resources;
@@ -33,6 +39,9 @@ export function createPlayerController(engine) {
     if (!commands.has(type) || type === "initialize")
       throw new Error(`Unsupported player command: ${type}`);
     await engine.boot;
+    if (engine.supportsEditing?.() === false && (editingCommands.has(type)
+      || type === "documentCommand" && payload.id !== "document.selectDifficulty"))
+      throw new Error(`当前独立播放器包不支持此编辑功能：${type}`);
     if (engine.exportRunning() && !["getState","getExportStatus","cancelExport","destroy","getDocument","getDiagnostics","getExportCapabilities"].includes(type))
       throw new Error("视频导出任务占用此预览实例，请通过独立预览实例编辑谱面");
     const inputContextOnly = type === "setSettings" && Object.keys(payload).every(key => key === "touchPadAuthoringContext");

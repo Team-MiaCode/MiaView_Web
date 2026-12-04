@@ -27,6 +27,7 @@ export function writeArtifacts(builtIdentity) {
       identity.nativeInputsFingerprint !== nativeInputsFingerprint(identity.sourceRevision, toolchain, here))
       throw new Error("Native source or toolchain changed; run build:native before sync:artifacts");
   }
+  identity.product = "editor";
   identity.version = rendererVersion(identity.sourceRevision, toolchain, here, publicRoot);
   writeFileSync(join(publicRoot, "build-identity.json"), JSON.stringify(identity, null, 2) + "\n");
   for (const name of ["miacode-preview.wasm", "miacode-preview.js", "miacode-analysis.js", "miacode-analysis.wasm"]) {
@@ -36,6 +37,10 @@ export function writeArtifacts(builtIdentity) {
     }));
     writeFileSync(join(publicRoot, `${name}.gz`), gzipSync(bytes, { level: 9 }));
   }
+  const skinBytes = readFileSync(join(publicRoot, "miacode-skins.rcc"));
+  writeFileSync(join(publicRoot, "miacode-skins.rcc.br"), brotliCompressSync(skinBytes, {
+    params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+  }));
   writeRendererInventory(publicRoot);
   console.log(`Updated preview inventory: ${identity.version}`);
   return identity;

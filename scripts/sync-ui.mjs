@@ -39,7 +39,7 @@ export function syncUi(source = resolve(root, "vendor/MiaCode")) {
   blocks.push(`:root {\n  --ui-font-size: ${data.uiFontSize}px;\n  --heading-font-size: calc(var(--ui-font-size) + 2px);\n  --section-title-font-size: var(--ui-font-size);\n  --secondary-font-size: calc(var(--ui-font-size) - 1px);\n  --caption-font-size: calc(var(--ui-font-size) - 3px);\n` +
     Object.entries(data.metrics).map(([key, value]) => `  --${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}: ${value}px;`).join("\n") +
     "\n" + data.difficultyColors.map((color, index) => `  --difficulty-${index + 1}: ${color};`).join("\n") + "\n}\n");
-  writeFileSync(join(output, "theme.css"), '@import url("./fonts.css");\n\n' + blocks.join("\n").trimEnd() + "\n");
+  writeFileSync(join(output, "theme.css"), blocks.join("\n").trimEnd() + "\n");
   writeFileSync(join(output, "theme.json"), JSON.stringify(data, null, 2) + "\n");
   const icons = join(source, "src/app/ui/resources/icons");
   for (const name of readdirSync(icons).filter(name => name.endsWith(".svg"))) copyFileSync(join(icons, name), join(output, "icons", name));

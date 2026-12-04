@@ -1,4 +1,4 @@
-import { seekVideo } from "./video-export.mjs";
+import { seekVideo } from "./video-seek.mjs";
 import { SoftwareVideoFrames } from "./software-video.mjs";
 import { PreviewFrameLimiter } from "./frame-rate.mjs";
 import { frameRateForMode } from "./performance-settings.mjs";

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runtimeResourceFiles } from "../scripts/build-identity.mjs";
+import { checkFileReferences } from "../scripts/file-closure.mjs";
 
 const base = resolve(process.env.MIACODE_PRODUCTS_ROOT || "build-devtools/products");
 const authority = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,31 +23,14 @@ for (const product of ["editor", "preview"]) {
   for (const file of files(root)) {
     const local = relative(root, file).replaceAll("\\", "/");
     if (commonDirectories.has(local.split("/")[0])
+      && !(product === "preview" && ["renderer/video-demux.mjs", "renderer/video-demux-license.md"].includes(local))
       && !(local.startsWith("renderer/") && (generated.has(local.slice(9)) || /\.(br|gz)$/.test(local) || local.startsWith("renderer/sfx/")))) {
-      const source = resolve(authority, local);
+      const source = resolve(authority, product === "preview" && local === "renderer/player-features.mjs"
+        ? "products/preview/player-features.mjs" : local);
       assert.ok(existsSync(source), `${product}: unexpected common source ${local}`);
       assert.ok(readFileSync(file).equals(readFileSync(source)), `${product}: shared source differs ${local}`);
     }
-    if (![".mjs", ".mts", ".css", ".html", ".ts"].includes(extname(file)) || local.startsWith("renderer/vendor/") || local.startsWith("tests/")) continue;
-    const source = readFileSync(file, "utf8");
-    const references = [];
-    if (/\.(?:mjs|mts|ts)$/.test(file)) {
-      for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)["'](\.[^"']+)["']/g)) references.push(match[1]);
-      for (const match of source.matchAll(/\bnew\s+URL\(\s*["']([^"']+)["']\s*,\s*import\.meta\.url\s*\)/g)) references.push(match[1]);
-    } else if (extname(file) === ".css") {
-      for (const match of source.matchAll(/url\(\s*["']?([^)'"\s]+)["']?\s*\)/g)) references.push(match[1]);
-    } else {
-      for (const match of source.matchAll(/(?:src|href)=["']([^"']+)["']/g)) references.push(match[1]);
-      for (const match of source.matchAll(/\bimport\(\s*["'](\.[^"']+)["']\s*\)/g)) references.push(match[1]);
-    }
-    for (const reference of references) {
-      if (/^(?:[a-z]+:|#|\/)/i.test(reference) || reference.includes("${")) continue;
-      const target = resolve(dirname(file), reference.split(/[?#]/)[0]);
-      assert.ok(target === root || target.startsWith(root + sep), `${product}/${local}: parent dependency ${reference}`);
-      // TS resolves .mjs declarations through their same-name .d.mts files.
-      assert.ok(!extname(target) || existsSync(target) || /\.mjs$/.test(target) && existsSync(target.replace(/\.mjs$/, ".d.mts")), `${product}/${local}: missing ${reference}`);
-      ++checked;
-    }
+    checked += checkFileReferences(root, file, product);
   }
   const { sourcePin } = await import(pathToFileURL(join(root, "scripts/source-pin.mjs")));
   assert.deepEqual(sourcePin(root), JSON.parse(readFileSync(join(root, "source-config.json"), "utf8")));
