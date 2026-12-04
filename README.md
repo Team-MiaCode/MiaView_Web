@@ -1,16 +1,26 @@
 # MiaView Web 播放器 SDK
 
-- [播放器 SDK 接入站](https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html)
-- [完整版编辑器](https://team-miacode.github.io/MiaView_Web/feature/editor/)
-- [线上部署记录](https://team-miacode.github.io/MiaView_Web/deployment.json)
+MiaView Web 播放器 SDK 基于 [MiaCode](https://github.com/Team-MiaCode/MiaCode) 原生解析器与预览场景，通过 WebAssembly、Qt Quick、WebGL 2 与 WebAudio 在浏览器中运行，支持作为独立静态站部署或嵌入其他网站。
+
+## 在线使用
+
+| 入口 | 说明 | 在线地址 |
+| --- | --- | --- |
+| 播放器 SDK 接入站 | 在线试播示例谱面或本地谱面、切换难度与画幅、查阅完整 SDK 属性表 | [https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html](https://team-miacode.github.io/MiaView_Web/standalone-preview/examples/sdk-preview/index.html) |
+| 独立播放器 | 轻量独立谱面预览页，仅含播放与本地文件载入 | [https://team-miacode.github.io/MiaView_Web/feature/preview/](https://team-miacode.github.io/MiaView_Web/feature/preview/) |
+| 完整版编辑器 | 含 Simai 编辑、时间轴、无理检测、封面制作与视频导出 | [https://team-miacode.github.io/MiaView_Web/feature/editor/](https://team-miacode.github.io/MiaView_Web/feature/editor/) |
+| 主站预览 | `main` 分支稳定版在线预览 | [https://team-miacode.github.io/MiaView_Web/](https://team-miacode.github.io/MiaView_Web/) |
+| 线上部署记录 | 查看各在线入口当前对应的提交号 | [https://team-miacode.github.io/MiaView_Web/deployment.json](https://team-miacode.github.io/MiaView_Web/deployment.json) |
+
+在线页面仅在浏览器本地读取选择的谱面与媒体文件，不会上传到服务器。
 
 ## 接入演示站
 
 接入页保留左侧「谱面与媒体」操作栏与右侧 `createPreview()` 播放器容器，并在页面下方提供完整的「SDK 属性名称与作用」参考表与可复制的最小接入示例。源码位于 [examples/sdk-preview/index.html](examples/sdk-preview/index.html)。
 
-- **谱面载入**：点击「载入示例谱面」直接试播内置谱面，或打开本地 `maidata.txt` / 含谱面与媒体的文件夹；多工程目录支持切换谱面。
-- **控制与替换**：支持切换 1–7 难度与 `1:1`（1080×1080）、`4:3`（1440×1080）、`16:9`（1920×1080）画幅，并可随时替换本地音乐、封面与 PV。
-- **属性参考**：下方集中列出初始化选项、谱面与远程资源字段、媒体/播放/性能控制属性、可折叠的渲染设置表以及常用方法与事件。
+- **谱面载入**：点击「载入示例谱面」试播内置谱面，或打开本地 `maidata.txt` / 含谱面与媒体的文件夹；多工程目录支持切换谱面。
+- **控制与替换**：支持切换 1–7 难度与 `1:1`（1080×1080）、`4:3`（1440×1080）、`16:9`（1920×1080）画幅，并可替换本地音乐、封面与 PV。
+- **属性参考**：页面下方集中列出 35 项核心初始化/加载/控制属性、可折叠的 `setSettings()` 渲染属性表以及常用方法与事件。
 
 ![MiaView Web 播放器 SDK 接入站，左侧为谱面与媒体操作栏，右侧为播放器，下方为属性名称与作用表](.assets/sdk-preview-demo.png)
 
@@ -38,18 +48,6 @@ python examples/sdk-preview/serve.py
 宿主和播放器推荐同源部署。跨域接入时，模块服务器需允许宿主来源读取，播放器页面需允许宿主嵌入，媒体服务器需允许播放器来源读取。需要登录态的素材由宿主获取后传 Blob，或使用签名 URL。纯静态接入使用 `diagnostics: false`。重新挂载或卸载时调用 `destroy()`。
 
 再分发时保留 `renderer/` 内的 `LICENSE`、`LICENSE_SCOPE.md` 和 `THIRD_PARTY_NOTICES.md`，并核对运行时和素材的适用许可。
-
-### 开发与构建
-
-[`sdk-source.json`](sdk-source.json) 记录 SDK 发布使用的源码提交。[构建流程](.github/workflows/web.yml)检出该提交，验证运行时并生成独立预览包和测试站。在线接入站与完整编辑器共用同批发布的运行资源。共享 SDK 和编辑器的开发工作见 [`feature/web-editor-migration`](https://github.com/Team-MiaCode/MiaView_Web/tree/feature/web-editor-migration)。
-
-修改接入页后，使用解压的 `miaview-preview-standalone` 重新生成本地测试站：
-
-```sh
-npm run build:sdk-preview-demo -- build-devtools/miaview-preview-standalone
-cd build-devtools/sdk-preview-demo
-python examples/sdk-preview/serve.py
-```
 
 ## 快速接入示例
 
@@ -155,5 +153,17 @@ python examples/sdk-preview/serve.py
 | 显示与渲染（`setSettings`） | `previewMode`、`noteSkin`、`tapFlowSpeed`、`touchFlowSpeed`、`outerBrightness`、`innerBrightness`、`fireworkBrightness`、`fireworkStyle`、`earlierSlideOnTop`、`layoutSquareScale`、`scaleMode`、`smoothBrightness`、`showTimestamp`、`showChartInfoHud`、`showObjectStatsHud`、`showDebugInfo`、`centerDisplay`、`outlineIndex`、`tapJudgeTextDistance`、`skinJudgeEffectIndex`、`judgeEffectTap` / `Slide` / `Break` / `Touch`、`showSlideTracks`、`showJudgeMarkers`、`showTouchTrail`、`skinDirectoryName`、`customOutlineFileName`、`hudFontPaths` | 对应渲染模式、皮肤、流速、背景亮度、烟花、HUD 显隐、判定线与自定义素材路径；详见接入页折叠表格。 |
 | 实例方法 | `ready`、`load()`、`selectDifficulty(id)`、`play()`、`pause()`、`restart()`、`seek(second)`、`setCanvasSize({ width, height })`、`setResources()`、`setSettings()`、`setTheme()`、`setPlayback()`、`setMediaSettings()`、`setPerformance()`、`getState()`、`on(type, listener)`、`destroy()` | 控制加载、播放、画幅、参数更新与销毁。 |
 | 实例事件 | `ready`、`progress`、`loaded`、`playing`、`paused`、`ended`、`seeked`、`timeupdate`、`settingsChanged`、`playbackChanged`、`error`、`performance` | 订阅初始化、加载进度、播放状态、时间推进与性能采样。 |
+
+## 开发与构建
+
+[`sdk-source.json`](sdk-source.json) 记录 SDK 发布使用的源码提交。[构建流程](.github/workflows/web.yml)检出该提交，验证运行时并生成独立预览包和测试站。在线接入站与完整编辑器共用同批发布的运行资源。共享 SDK 和编辑器的开发工作见 [`feature/web-editor-migration`](https://github.com/Team-MiaCode/MiaView_Web/tree/feature/web-editor-migration)。
+
+修改接入页后，使用解压的 `miaview-preview-standalone` 重新生成本地测试站：
+
+```sh
+npm run build:sdk-preview-demo -- build-devtools/miaview-preview-standalone
+cd build-devtools/sdk-preview-demo
+python examples/sdk-preview/serve.py
+```
 
 完整 TypeScript 类型见 SDK 包中的 `sdk/index.d.mts`。另有[宿主接入说明](docs/PREVIEW_SDK_INTEGRATION_ZH.md)、[React 示例](examples/react-preview.jsx)与[网站资源适配器](examples/chart-website-adapter.mjs)。
