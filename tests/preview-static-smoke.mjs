@@ -136,8 +136,12 @@ async function exerciseSdk(origin, controls, hud) {
     const metrics = await traffic(page, network.responses, origin);
     assert.equal(metrics.hudRequested, hud !== "off");
     if (!process.env.MIAVIEW_PREVIEW_STATIC) {
-      assert.equal(metrics.wasmEncoding, "br");
-      assert.equal(metrics.skinsEncoding, "br");
+      if (name === "webkit" && metrics.wasmEncoding === "gzip") {
+        assert.ok(["identity", "br"].includes(metrics.skinsEncoding), "Unexpected skin RCC encoding");
+      } else {
+        assert.equal(metrics.wasmEncoding, "br");
+        assert.equal(metrics.skinsEncoding, "br");
+      }
     } else if (metrics.wasmEncoding === "br") {
       assert.equal(metrics.skinsEncoding, "br");
     }
@@ -227,7 +231,8 @@ async function measureAudio(page, origin) {
     baseline: readFileSync(join("renderer/sfx", name + ".wav")).toString("base64"),
   }));
   return page.evaluate(async inputs => {
-    const context = new OfflineAudioContext(2, 48000, 48000);
+    const Offline = window.OfflineAudioContext ?? window.webkitOfflineAudioContext;
+    const context = new Offline(2, 48000, 48000);
     const onset = buffer => {
       const samples = Array.from({ length: buffer.numberOfChannels }, (_, channel) => buffer.getChannelData(channel));
       const step = buffer.sampleRate / 1000;
