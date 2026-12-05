@@ -43,12 +43,12 @@ test("folder without a canonical PV does not upload exported or similarly named 
   assert.equal(requests.length, 2, "register plus maidata only; no accidental video upload");
 });
 
-test("PV selection prefers bg before pv and MP4 within each basename, independent of file order", async t => {
+test("PV selection prefers MP4 before WebM and bg within each format, independent of file order", async t => {
   for (const [videos, expected] of [
     [["confirmation.mp4", "pv.webm", "pv.mp4", "bg.webm", "bg.mp4"], "bg.mp4"],
     [["bg.mp4", "bg.webm", "pv.mp4", "pv.webm", "confirmation.mp4"], "bg.mp4"],
     [["PV.MP4", "confirmation.mp4", "bG.Mp4"], "bG.Mp4"],
-    [["pv.mp4", "BG.WEBM", "pv.webm"], "BG.WEBM"],
+    [["pv.mp4", "BG.WEBM", "pv.webm"], "pv.mp4"],
     [["pv.webm", "Pv.Mp4", "confirmation.mp4"], "Pv.Mp4"],
   ]) {
     await t.test(videos.join(", "), async child => {
@@ -58,21 +58,21 @@ test("PV selection prefers bg before pv and MP4 within each basename, independen
   }
 });
 
-test("PV filtering preserves HTTP upload protocol and first-match audio/cover selection", async t => {
+test("PV filtering preserves HTTP upload protocol and canonical audio/cover selection", async t => {
   const { chart, files, requests, metadata, statuses } = await upload(t, [
     "MAIDATA.TXT", "custom.WAV", "track.mp3", "custom.PNG", "bg.jpg", "pv.mp4",
   ]);
   assert.deepEqual(metadata, {
     maidata: { name: "MAIDATA.TXT", size: files[0].size },
-    audio: { name: "custom.WAV", size: files[1].size },
-    cover: { name: "custom.PNG", size: files[3].size },
+    audio: { name: "track.mp3", size: files[2].size },
+    cover: { name: "bg.jpg", size: files[4].size },
     video: { name: "pv.mp4", size: files[5].size },
   });
   assert.equal(requests[0].url, "/__dev-charts");
   assert.equal(requests[0].method, "POST");
   assert.equal(requests[0].headers["Content-Type"], "application/json");
   assert.equal(requests.length, 5);
-  for (const [kind, index] of [["maidata", 0], ["audio", 1], ["cover", 3], ["video", 5]]) {
+  for (const [kind, index] of [["maidata", 0], ["audio", 2], ["cover", 4], ["video", 5]]) {
     const request = requests.find(request => request.url === chart[kind].url);
     assert.equal(request.method, "PUT");
     assert.equal(request.body, files[index]);

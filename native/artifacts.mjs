@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { brotliCompressSync, gzipSync, constants } from "node:zlib";
 import { rendererVersion, nativeInputsFingerprint } from "../scripts/build-identity.mjs";
 import { writeRendererInventory } from "../scripts/update-artifacts.mjs";
+import { sourcePin } from "../scripts/source-pin.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -20,21 +21,26 @@ export function writeArtifacts(builtIdentity) {
       return result.stdout.trim();
     };
     const revision = git("-C", "vendor/MiaCode", "rev-parse", "HEAD");
-    const recorded = git("ls-files", "--stage", "vendor/MiaCode").split(" ")[1];
+    const recorded = sourcePin(root).upstreamGitCommit;
     const dirty = git("-C", "vendor/MiaCode", "status", "--porcelain");
     if (revision !== identity.upstreamGitCommit || recorded !== revision || dirty || identity.upstreamDirty ||
       identity.nativeInputsFingerprint !== nativeInputsFingerprint(identity.sourceRevision, toolchain, here))
       throw new Error("Native source or toolchain changed; run build:native before sync:artifacts");
   }
+  identity.product = "editor";
   identity.version = rendererVersion(identity.sourceRevision, toolchain, here, publicRoot);
   writeFileSync(join(publicRoot, "build-identity.json"), JSON.stringify(identity, null, 2) + "\n");
-  for (const name of ["miacode-preview.wasm", "miacode-preview.js"]) {
+  for (const name of ["miacode-preview.wasm", "miacode-preview.js", "miacode-analysis.js", "miacode-analysis.wasm"]) {
     const bytes = readFileSync(join(publicRoot, name));
     writeFileSync(join(publicRoot, `${name}.br`), brotliCompressSync(bytes, {
       params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
     }));
     writeFileSync(join(publicRoot, `${name}.gz`), gzipSync(bytes, { level: 9 }));
   }
+  const skinBytes = readFileSync(join(publicRoot, "miacode-skins.rcc"));
+  writeFileSync(join(publicRoot, "miacode-skins.rcc.br"), brotliCompressSync(skinBytes, {
+    params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+  }));
   writeRendererInventory(publicRoot);
   console.log(`Updated preview inventory: ${identity.version}`);
   return identity;

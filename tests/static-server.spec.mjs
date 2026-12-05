@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
@@ -14,6 +14,9 @@ test("server negotiates compression, caches versioned builds, and serves media b
   await writeFile(file, body);
   await writeFile(file + ".br", brotliCompressSync(body));
   await writeFile(file + ".gz", gzipSync(body));
+  const skins = join(directory, "renderer/miacode-skins.rcc");
+  await writeFile(skins, body);
+  await writeFile(skins + ".br", brotliCompressSync(body));
   await writeFile(
     join(directory, "renderer/build-identity.json"),
     JSON.stringify({ version: "test" }),
@@ -34,7 +37,25 @@ test("server negotiates compression, caches versioned builds, and serves media b
       headers: { "accept-encoding": "br;q=0, gzip" },
     });
     assert.equal(gzip.headers.get("content-encoding"), "gzip");
-    await gzip.arrayBuffer();
+    assert.deepEqual(Buffer.from(await gzip.arrayBuffer()), body);
+    for (const [acceptEncoding, expectedEncoding] of [["br, gzip", "br"], ["gzip", null]]) {
+      const response = await fetch(base + "/renderer/miacode-skins.rcc", {
+        headers: { "accept-encoding": acceptEncoding },
+      });
+      assert.equal(response.headers.get("content-encoding"), expectedEncoding);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), body);
+    }
+    await utimes(skins + ".br", 1, 1);
+    const archived = await fetch(base + "/renderer/miacode-skins.rcc?build=test", {
+      headers: { "accept-encoding": "br" },
+    });
+    assert.equal(archived.headers.get("content-encoding"), "br");
+    assert.deepEqual(Buffer.from(await archived.arrayBuffer()), body);
+    const stale = await fetch(base + "/renderer/miacode-skins.rcc", {
+      headers: { "accept-encoding": "br" },
+    });
+    assert.equal(stale.headers.get("content-encoding"), null);
+    assert.deepEqual(Buffer.from(await stale.arrayBuffer()), body);
     const head = await fetch(base + "/renderer/engine.wasm", {
       method: "HEAD",
       headers: { "accept-encoding": "identity" },

@@ -6,14 +6,29 @@ import {
   trustedRequest,
   trustedResponse,
   normalizeChart,
+  normalizeResources,
   normalizeSettings,
   difficultyId,
   httpUrl,
   validIdentity,
+  previewTheme,
 } from "../sdk/protocol.mjs";
 import { previewResolution } from "../sdk/resolution.mjs";
 const sessionId = "00000000-0000-4000-8000-000000000001";
 const requestId = "00000000-0000-4000-8000-000000000002";
+
+test("Media replacement normalizes caller URLs and keeps removal explicit", () => {
+  const cover = new Blob(["image"]);
+  assert.deepEqual(normalizeResources({ audio: "./track.wav", cover, video: null }, "https://host.example/song/index.html"),
+    { audio: { url: "https://host.example/song/track.wav" }, cover, video: null });
+  for (const value of [{}, [], null, { maidata: "chart" }, { video: undefined }, { cover: "file:///bg.png" }, { audio: { url: "https://host.example/track.wav", sha256: "a".repeat(64) } }])
+    assert.throws(() => normalizeResources(value));
+});
+test("Original theme tokens use the same validation for creation and runtime commands", () => {
+  assert.equal(previewTheme(undefined), "dark");
+  for (const theme of ["dark", "light", "legacy", "legacy_light"]) assert.equal(previewTheme(theme), theme);
+  for (const theme of ["system", "Dark", "", 1]) assert.throws(() => previewTheme(theme), /Unknown MiaCode theme/);
+});
 test("SDK request boundary checks parent window, exact origin, session, protocol and request id", () => {
   const parent = {},
     origin = "https://host.example";
@@ -52,6 +67,9 @@ test("SDK responses reject unrelated frames and malformed replies", () => {
   };
   const event = { source: frame, origin, data };
   assert.equal(trustedResponse(event, frame, origin, sessionId), data);
+  const shortcut = {...data,type:"shortcutInput",payload:{id:"preview.speed_up",phase:"keydown"}};
+  assert.equal(trustedResponse({...event,data:shortcut},frame,origin,sessionId),shortcut);
+  assert.equal(trustedResponse({...event,source:{},data:shortcut},frame,origin,sessionId),null);
   for (const other of [
     { ...event, source: {} },
     { ...event, origin: origin + ".bad" },
@@ -77,6 +95,14 @@ test("SDK responses reject unrelated frames and malformed replies", () => {
     }),
     false,
   );
+});
+
+test("editor commands require the editor bridge command set", () => {
+  const parent = {}, origin = "https://host.example";
+  const event = { source: parent, origin, data: { source: HOST_SOURCE, sessionId, requestId, protocolVersion: 1, type: "workbenchCommand" } };
+  assert.equal(trustedRequest(event, parent, origin, sessionId), null);
+  assert.equal(trustedRequest(event, parent, origin, sessionId, new Set(["workbenchCommand"])), event.data);
+  assert.equal(trustedRequest({ ...event, origin: "https://other.example" }, parent, origin, sessionId, new Set(["workbenchCommand"])), null);
 });
 test("resource interface accepts text, Blobs and URLs without website manifests", () => {
   const base = "https://host.example/charts/one/";
@@ -136,9 +162,14 @@ test("settings remain bounded and judgment effects cannot be disabled", () => {
     { previewMode: "unknown" },
     { previewMode: 1 },
     { previewMode: null },
+    { centerDisplay: 8 }, { scaleMode: -1 }, { skinJudgeEffectIndex: 2 },
+    { showTimestamp: 1 }, { judgeEffectTap: "true" }, { layoutSquareScale: .1 },
   ])
     assert.throws(() => normalizeSettings(values));
   assert.equal(difficultyId(null), null);
+  const appearance = { layoutSquareScale: .75, scaleMode: 2, centerDisplay: 5, showTimestamp: false,
+    smoothBrightness: true, outlineIndex: 3, judgeEffectTap: true, skinJudgeEffectIndex: 1 };
+  assert.deepEqual(normalizeSettings(appearance), appearance);
   for (const previewMode of ["native", "maimuri_dx_style", "erase_by_area"])
     assert.deepEqual(normalizeSettings({ previewMode }), { previewMode });
   assert.equal(difficultyId(5), 5);

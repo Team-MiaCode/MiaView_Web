@@ -129,6 +129,7 @@ const browser = await chromium.launch({
   executablePath: process.env.MIACODE_CHROMIUM,
   headless: true,
   args: [
+    "--mute-audio",
     "--no-sandbox",
     "--enable-webgl",
     "--use-angle=swiftshader",
@@ -146,21 +147,6 @@ try {
   page.on("console", (message) => consoleLogs.push(message.text()));
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (request) => requests.push(request.url()));
-  await page.addInitScript(() => {
-    // Observe the real native filesystem without changing the shipped module.
-    // The script's load event runs before the renderer's module script boots Qt.
-    document.addEventListener("load", (event) => {
-      if (!(event.target instanceof HTMLScriptElement)
-          || !new URL(event.target.src).pathname.endsWith("/qtloader.js")) return;
-      const load = window.qtLoad;
-      window.qtLoad = async function (...args) {
-        const instance = await load.apply(this, args);
-        if (!instance.FS) throw new Error("Native filesystem probe requires exported FS");
-        window.nativeAssetsCopied = () => instance.FS.analyzePath("/assets").exists;
-        return instance;
-      };
-    }, true);
-  });
   await page.goto(base + "/tests/host.html");
   await page.evaluate(
     async ({ rendererUrl, chart, base, byteSize, sha256 }) => {
@@ -175,6 +161,7 @@ try {
       for (const name of [
         "ready",
         "progress",
+        "loaded",
         "playing",
         "paused",
         "ended",
@@ -211,13 +198,11 @@ try {
     },
   );
   const firstFrame = page.frameLocator("#one iframe");
-  const nativeAssetsCopied = () => firstFrame.locator("body").evaluate(
-    () => window.nativeAssetsCopied(),
-  );
-  assert.equal(await nativeAssetsCopied(), false, "DX startup must not copy QRC assets into MEMFS");
+  const skinPackRequests = () => requests.filter(url => /\/miacode-skins\.rcc(?:\.br)?$/.test(new URL(url).pathname)).length;
+  assert.equal(skinPackRequests(), 1, "Opening a chart loads the independent skin pack");
   assert.deepEqual(
     await firstFrame
-      .locator("#viewport canvas")
+      .locator("#qt-screen canvas")
       .evaluate((canvas) => ({ width: canvas.width, height: canvas.height })),
     { width: 1280, height: 720 },
   );
@@ -230,8 +215,10 @@ try {
   assert.equal(state.resolution.showChartInfoHud, true);
   assert.equal(state.resolution.showObjectStatsHud, true);
   assert.equal(state.resolution.showTimestamp, true);
-  assert.equal(await firstFrame.locator("#play").textContent(), "播放");
+  assert.equal(await firstFrame.getByRole("button", { name: "播放", exact: true }).isEnabled(), true);
   assert.ok((await page.evaluate(() => window.info.noteCount)) > 0);
+  assert.deepEqual(await page.evaluate(() => events.filter(event => event.name === "loaded").map(event => event.payload)),
+    [await page.evaluate(() => info)]);
   assert.notEqual(
     new URL(await page.locator("#one iframe").getAttribute("src")).origin,
     new URL(base).origin,
@@ -322,7 +309,7 @@ try {
   assert.equal(await firstFrame.locator("#stage-video").isVisible(), true);
   assert.equal(
     await firstFrame
-      .locator("#viewport canvas")
+      .locator("#qt-screen canvas")
       .evaluate(
         (canvas) => canvas.getContext("webgl2").getContextAttributes().alpha,
       ),
@@ -362,23 +349,26 @@ try {
   assert.equal(state.settings.tapFlowSpeed, 8.25);
   assert.equal(state.settings.touchFlowSpeed, 9.25);
   assert.equal(state.settings.noteSkin, "SD");
-  assert.equal(await nativeAssetsCopied(), false, "Lazy SD loading must also read QRC directly");
-  assert.equal(state.settings.showJudgeEffects, true);
+  assert.equal(state.settings.skinJudgeEffectIndex, 1);
+  assert.equal(skinPackRequests(), 1, "Switching to SD reuses the loaded skin pack");
   assert.equal(state.settings.previewMode, "maimuri_dx_style");
   // Component UI and host API must share the same state and event boundary.
   await page.evaluate(() => { window.events.length = 0; });
-  await firstFrame.locator("#tap-speed").evaluate((input) => {
+  await firstFrame.getByRole("button", { name: "预览设置", exact: true }).click();
+  await firstFrame.getByRole("tab", { name: "游戏设置", exact: true }).click();
+  await firstFrame.getByRole("slider", { name: /^Tap\s*流速$/ }).evaluate((input) => {
     input.value = "8.5";
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await page.waitForFunction(() => events.some((e) => e.name === "settingsChanged" && e.payload.tapFlowSpeed === 8.5));
   assert.equal((await page.evaluate(() => first.getState())).settings.tapFlowSpeed, 8.5);
-  await firstFrame.locator("#seek").evaluate((input) => {
+  await firstFrame.getByRole("slider", { name: "播放位置", exact: true }).evaluate((input) => {
     input.value = "2";
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await page.waitForFunction(() => events.some((e) => e.name === "seeked" && e.payload.currentTime === 2));
   assert.equal((await page.evaluate(() => first.getState())).currentTime, 2);
+  await firstFrame.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.evaluate(() => first.setSettings({ tapFlowSpeed: 8.25 }));
   await page.evaluate(() => first.seek(1.5));
   for (const previewMode of ["erase_by_area", "native", "maimuri_dx_style"]) {
@@ -409,16 +399,20 @@ try {
           rejected.push(true);
         }
       }
+      const after = await first.getState();
+      // The PV renderer can finish a previously queued frame while commands are rejected.
+      delete before.videoPresentation.frames; delete after.videoPresentation.frames;
+      delete before.videoPresentation.timestamp; delete after.videoPresentation.timestamp;
       return {
         rejected,
         unchanged:
-          JSON.stringify(before) === JSON.stringify(await first.getState()),
+          JSON.stringify(before) === JSON.stringify(after),
       };
     }),
     { rejected: [true, true, true, true, true], unchanged: true },
   );
   await firstFrame
-    .locator("#viewport canvas")
+    .locator("#qt-screen canvas")
     .screenshot({ path: join(output, "wide-pv.png") });
   // Verify actual composed pixels, not only that the DOM video is visible.
   // Both points lie in the green quarter of the fixture, away from HUD/notes.
@@ -481,10 +475,11 @@ try {
   await page.evaluate(() =>
     first.setSettings({ outerBrightness: 0.6, innerBrightness: 0.2 }),
   );
+  const difficultySecond = (await page.evaluate(() => first.getState())).currentTime;
   await page.evaluate(() => first.selectDifficulty(3));
   state = await page.evaluate(() => first.getState());
   assert.equal(state.difficultyId, 3);
-  assert.equal(state.currentTime, 0);
+  assert.equal(state.currentTime, difficultySecond);
   assert.equal(state.playing, false);
   assert.equal(state.settings.noteSkin, "SD");
   assert.equal(state.settings.previewMode, "maimuri_dx_style");
@@ -509,7 +504,7 @@ try {
   const secondFrame = page.frameLocator("#two iframe");
   assert.deepEqual(
     await secondFrame
-      .locator("#viewport canvas")
+      .locator("#qt-screen canvas")
       .evaluate((canvas) => ({ width: canvas.width, height: canvas.height })),
     { width: 720, height: 720 },
   );
@@ -538,26 +533,27 @@ try {
     "Instances must not share preview mode",
   );
   await secondFrame
-    .locator("#viewport canvas")
+    .locator("#qt-screen canvas")
     .screenshot({ path: join(output, "square.png") });
   await page.evaluate(() => {
     document.getElementById("two").style.width = "356px";
   });
   const bounds = await secondFrame.locator("body").evaluate(() => {
     const stage = document.getElementById("stage").getBoundingClientRect(),
-      transport = document.getElementById("transport").getBoundingClientRect();
+      transport = document.querySelector(".preview-transport").getBoundingClientRect(),
+      panel = document.querySelector(".preview-host").getBoundingClientRect();
     return {
-      width: stage.width,
-      height: stage.height,
+      width: panel.width,
+      height: panel.height,
       below: transport.top >= stage.bottom,
     };
   });
-  assert.ok(Math.abs(bounds.width - bounds.height) < 1);
+  assert.ok(Math.abs(bounds.width - bounds.height * 741 / 865) < 1);
   assert.equal(bounds.below, true);
   await page.evaluate(() => second.seek(2));
   assert.equal(
     (await page.evaluate(() => first.getState())).currentTime,
-    0,
+    difficultySecond,
     "Instances must not share playhead",
   );
   assert.equal(
@@ -626,7 +622,7 @@ try {
   finishSlowTrack();
   await page.waitForFunction(() => streamEvents.includes("正在准备背景视频"));
   assert.equal(await page.evaluate(() => streamLoadDone), false);
-  assert.equal(await firstFrame.locator("#play").isDisabled(), true);
+  assert.equal(await firstFrame.locator('.preview-transport input[type="range"]').isDisabled(), true);
   assert.equal(
     await firstFrame.locator("#stage-video").getAttribute("src"),
     null,
@@ -681,7 +677,7 @@ try {
     null,
   );
   assert.equal(await firstFrame.locator("#stage-video").isVisible(), false);
-  assert.equal(await firstFrame.locator("#play").isDisabled(), false);
+  assert.equal(await firstFrame.locator('.preview-transport input[type="range"]').isDisabled(), false);
   const timeoutDiagnostics = await page.evaluate(() => first.getDiagnostics());
   assert.ok(
     timeoutDiagnostics.reports.some((r) => r.counters.videoLoadTimeouts === 1),
@@ -762,6 +758,10 @@ try {
   const devRequests = [];
   page.on("request", (request) => devRequests.push({ url: request.url(), method: request.method() }));
   await page.goto(base + "/");
+  assert.equal(new URL(page.url()).pathname, "/index.html");
+  await page.locator(".welcome-title").waitFor();
+  await page.evaluate(() => document.getElementById("workbench").editor.ready);
+  await page.goto(base + "/examples/index.html");
   assert.equal(new URL(page.url()).pathname, "/examples/index.html");
   await page.waitForFunction(() => document.getElementById("performance-output").textContent.includes("Qt 引擎初始化"), null, { timeout: 30000 });
   assert.equal(await page.locator("#network-form, #destroy, #remount, #diagnostics-export, #diagnostics-reset").count(), 0);
@@ -784,10 +784,10 @@ try {
   await page.waitForFunction(() => document.getElementById("performance-output").textContent.includes("PV 首帧准备"));
   const panelText = await page.locator("#performance-output").textContent();
   assert.ok(terminalLogs.some((text) => panelText.includes(text)));
-  await devFrame.locator("#play").click();
-  await devFrame.locator("#play").filter({ hasText: "暂停" }).waitFor();
-  await devFrame.locator("#play").click();
-  await devFrame.locator("#play").filter({ hasText: "播放" }).waitFor();
+  await devFrame.getByRole("button", { name: "播放", exact: true }).click();
+  await devFrame.getByRole("button", { name: "暂停", exact: true }).waitFor();
+  await devFrame.getByRole("button", { name: "暂停", exact: true }).click();
+  await devFrame.getByRole("button", { name: "播放", exact: true }).waitFor();
   const logFiles = readdirSync(logDirectory);
   assert.equal(logFiles.length, 1);
   const backendReports = readFileSync(join(logDirectory, logFiles[0]), "utf8").trim().split("\n").map(JSON.parse);
@@ -804,7 +804,7 @@ try {
   await page.locator("#resolution").selectOption("1080x1080");
   await waitLoaded();
   assert.equal(await page.locator("#preview iframe").getAttribute("data-original-instance"), null);
-  assert.deepEqual(await devFrame.locator("#viewport canvas").evaluate((canvas) => ({ width: canvas.width, height: canvas.height })), { width: 1080, height: 1080 });
+  assert.deepEqual(await devFrame.locator("#qt-screen canvas").evaluate((canvas) => ({ width: canvas.width, height: canvas.height })), { width: 1080, height: 1080 });
   for (const maxFps of ["30", "unlimited"]) {
     await page.locator("#max-fps").selectOption(maxFps);
     await waitLoaded();

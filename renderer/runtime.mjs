@@ -1,21 +1,22 @@
 import { previewPvTimeout, scheduleTimeout } from "./pv-timeout.mjs";
+import { sha256Digest } from "./browser-crypto.mjs";
 export const PLAYER_SOURCE = "MiaCodeWebGL";
 export const PROTOCOL_VERSION = 1;
 
 const sha256 = async (bytes) =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
+  [...new Uint8Array(await sha256Digest(bytes))]
     .map((n) => n.toString(16).padStart(2, "0"))
     .join("");
 
 // Disk only: don't retain a second in-memory copy of videos or engine bytes.
 // Cache failures (private browsing/quota) must never prevent playback.
 export class PreviewByteCache {
-  constructor(name, maxBytes, maxEntries = 64, storage = globalThis.caches) {
+  constructor(name, maxBytes, maxEntries = 64, storage = globalThis.caches, locks = globalThis.navigator?.locks) {
     this.name = name;
     this.maxBytes = maxBytes;
     this.maxEntries = maxEntries;
     this.storage = storage;
-    this.writes = Promise.resolve();
+    this.locks = locks;
   }
   key(hash, size, scope = "engine") {
     return `https://miacode-cache.invalid/${encodeURIComponent(scope)}/${hash}/${size}`;
@@ -29,7 +30,6 @@ export class PreviewByteCache {
       if (!response) return null;
       const bytes = await response.arrayBuffer();
       if (bytes.byteLength !== size || (await sha256(bytes)) !== hash) {
-        await cache.delete(key);
         return null;
       }
       return bytes;
@@ -38,8 +38,9 @@ export class PreviewByteCache {
     }
   }
   async write(hash, bytes, scope) {
-    if (!this.storage || bytes.byteLength > this.maxBytes) return;
-    const write = async () => {
+    // Each renderer has its own JavaScript realm, but CacheStorage is shared.
+    if (!this.storage || !this.locks || bytes.byteLength > this.maxBytes) return;
+    await this.locks.request(`miacode-cache:${this.name}`, async () => {
       const cache = await this.storage.open(this.name);
       const key = this.key(hash, bytes.byteLength, scope);
       await cache.delete(key);
@@ -68,18 +69,28 @@ export class PreviewByteCache {
           headers: { "x-miacode-size": String(bytes.byteLength) },
         }),
       );
-    };
-    this.writes = this.writes.then(write).catch(() => {});
-    await this.writes;
+    }).catch(() => {});
   }
 }
 
 const engineCache = new PreviewByteCache(
   "miacode-engine-v1",
-  64 * 1024 * 1024,
+  160 * 1024 * 1024,
   2,
 );
 const assetCache = new PreviewByteCache("miacode-assets-v1", 128 * 1024 * 1024);
+
+export function rendererAssetUrl(baseUrl, file, version) {
+  if (file.url !== undefined) {
+    const suffix = `wasm/${file.sha256}.wasm`;
+    if (!file.path.endsWith(".wasm") || ![`../${suffix}`, `../../${suffix}`].includes(file.url))
+      throw new Error("播放器资源地址无效");
+    return new URL(file.url, baseUrl);
+  }
+  const url = new URL(file.path, baseUrl);
+  url.searchParams.set("build", version);
+  return url;
+}
 
 // Bind glue and WASM to one inventory. Mixed cached builds can have different
 // minified export/import indices and trap even before the Qt window starts.
@@ -89,10 +100,13 @@ export async function loadPreviewRuntime(
   document = globalThis.document,
   compiler = WebAssembly,
   cache = engineCache,
+  signal,
 ) {
+  signal?.throwIfAborted();
   const read = async (name) => {
     const response = await fetcher(new URL(name, baseUrl), {
       cache: "no-store",
+      signal,
     });
     if (!response.ok) throw new Error("播放器文件加载失败，请刷新页面");
     return response;
@@ -102,6 +116,7 @@ export async function loadPreviewRuntime(
     read("artifact-manifest.json").then((response) => response.json()),
   ]);
   const identity = JSON.parse(new TextDecoder().decode(identityBytes));
+  signal?.throwIfAborted();
   const mismatch = () => new Error("播放器文件版本不一致，请刷新页面");
   if (
     identity.upstream !== PLAYER_SOURCE ||
@@ -115,8 +130,7 @@ export async function loadPreviewRuntime(
     const entries = manifest.files.filter((file) => file?.path === path);
     if (entries.length !== 1 || !/^[a-f0-9]{64}$/.test(entries[0].sha256))
       throw mismatch();
-    const url = new URL(path, baseUrl);
-    url.searchParams.set("build", identity.version);
+    const url = rendererAssetUrl(baseUrl, entries[0], identity.version);
     const integrity =
       "sha256-" +
       btoa(
@@ -132,7 +146,7 @@ export async function loadPreviewRuntime(
     };
   };
   const identityHash = [
-    ...new Uint8Array(await crypto.subtle.digest("SHA-256", identityBytes)),
+    ...new Uint8Array(await sha256Digest(identityBytes)),
   ]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
@@ -154,6 +168,7 @@ export async function loadPreviewRuntime(
     const cached = Number.isSafeInteger(wasm.byteSize)
       ? await cache.read(wasm.sha256, wasm.byteSize)
       : null;
+    signal?.throwIfAborted();
     const response = cached
       ? new Response(cached, {
           headers: { "content-type": "application/wasm" },
@@ -161,6 +176,7 @@ export async function loadPreviewRuntime(
       : await fetcher(wasm.url, {
           cache: "force-cache",
           credentials: "omit",
+          signal,
         });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const mime = response.headers.get("content-type")?.split(";")[0].trim();
@@ -187,29 +203,38 @@ export async function loadPreviewRuntime(
         ? compiler.compileStreaming(response)
         : response.arrayBuffer().then((bytes) => compiler.compile(bytes));
     [wasmModule] = await Promise.all([compiled, verified]);
+    signal?.throwIfAborted();
   } catch (cause) {
     preload.remove();
+    signal?.throwIfAborted();
     throw new Error("播放器文件加载或校验失败，请刷新页面", { cause });
   }
   await new Promise((resolve, reject) => {
     const script = document.createElement("script");
+    const cancel = () => {
+      preload.remove(); script.remove(); reject(signal.reason);
+    };
     script.src = glue.url.href;
     script.integrity = glue.integrity;
     script.crossOrigin = "anonymous";
     script.onload = () => {
+      signal?.removeEventListener("abort", cancel);
       preload.remove();
       resolve();
     };
     script.onerror = () => {
+      signal?.removeEventListener("abort", cancel);
       preload.remove();
       script.remove();
       reject(mismatch());
     };
+    signal?.addEventListener("abort", cancel, { once: true });
     document.head.append(script);
   });
+  signal?.throwIfAborted();
   const entryFunction = document.defaultView.miacode_preview_entry;
   if (typeof entryFunction !== "function") throw mismatch();
-  return { identity, wasmModule, entryFunction };
+  return { identity, manifest, wasmModule, entryFunction };
 }
 
 export function decodeMaidata(bytes) {
@@ -266,14 +291,39 @@ export async function fetchVerified(
   return bytes;
 }
 
+export function runtimeAsset(identity, manifest, path, baseUrl = import.meta.url) {
+  const file = manifest.files.find(file => file.path === path);
+  if (!file) throw new Error(`运行时资源缺失：${path}`);
+  const url = rendererAssetUrl(baseUrl, file, identity.version);
+  return { url: url.href, sha256: file.sha256, byteSize: file.byteSize };
+}
+
+export function fetchRuntimeAsset(resource, signal, priority = "auto") {
+  return fetchVerified(resource, signal, (url, options) =>
+    fetch(url, { ...options, cache: "force-cache", priority }));
+}
+
+export function registerRuntimeResource(module, bytes) {
+  const pointer = module._malloc(bytes.byteLength);
+  if (!pointer) throw new Error("运行时资源内存分配失败");
+  let registered = false;
+  try {
+    module.HEAPU8.set(new Uint8Array(bytes), pointer);
+    registered = Boolean(module.ccall("miacode_register_resource", "number", ["number"], [pointer]));
+    if (!registered) throw new Error("运行时资源注册失败");
+  } finally {
+    // A registered QResource keeps using the allocation until the module exits.
+    if (!registered) module._free(pointer);
+  }
+}
+
 // Exactly one chart's prepared media. Difficulty changes reuse decoded music
 // and verified PV bytes; switching charts/destroying drops the old reference.
 export class PreviewMediaCache {
   constructor({ videoTimeoutMs = 30000, onVideoTimeout = () => {} } = {}) {
     this.videoTimeoutMs = previewPvTimeout(videoTimeoutMs);
     this.onVideoTimeout = onVideoTimeout;
-    this.skippedVideoUrls = new Set();
-    this.skippedVideoBlobs = new WeakSet();
+    this.resetVideoTimeout();
   }
   videoKey(resource) {
     return JSON.stringify([resource.url, resource.sha256, resource.byteSize]);
@@ -283,7 +333,8 @@ export class PreviewMediaCache {
     signal?.throwIfAborted();
     const local = resource instanceof Blob;
     const key = local ? resource : this.videoKey(resource);
-    const skipped = local ? this.skippedVideoBlobs : this.skippedVideoUrls;
+    const scope = this.videoTimeoutScope;
+    const skipped = local ? scope.blobs : scope.urls;
     if (skipped.has(key)) return null;
     const controller = new AbortController();
     const cancelled = () => controller.abort(signal.reason);
@@ -316,7 +367,10 @@ export class PreviewMediaCache {
       ]);
     } catch (error) {
       if (!timedOut) throw error;
-      skipped.add(key);
+      if (scope === this.videoTimeoutScope) {
+        this.resetVideoTimeout();
+        (local ? this.videoTimeoutScope.blobs : this.videoTimeoutScope.urls).add(key);
+      }
       this.onVideoTimeout();
       return null;
     } finally {
@@ -326,7 +380,12 @@ export class PreviewMediaCache {
   }
   clear() {
     this.entry = null;
+    this.resetVideoTimeout();
   }
+  resetVideoTimeout() {
+    this.videoTimeoutScope = { urls: new Set(), blobs: new WeakSet() };
+  }
+  get skippedVideoUrls() { return this.videoTimeoutScope.urls; }
   load(
     resources,
     context,
@@ -347,6 +406,7 @@ export class PreviewMediaCache {
         a.cacheScope === b.cacheScope);
     if (
       this.entry &&
+      (!this.entry.videoTimedOut || signal === this.entry.signal) &&
       (this.entry.complete || !this.entry.signal?.aborted) &&
       kinds.every((kind) => same(resources[kind], this.entry.resources[kind]))
     ) {
@@ -362,6 +422,7 @@ export class PreviewMediaCache {
         ),
       };
     }
+    if (!same(resources.video, this.entry?.resources.video)) this.resetVideoTimeout();
     const resourceNames = {
       maidata: "谱面",
       audio: "音乐",
@@ -420,6 +481,7 @@ export class PreviewMediaCache {
     );
     const media = Promise.all([music, video]).then(
       ([{ track, coverBytes }, videoBlob]) => {
+        entry.videoTimedOut = Boolean(resource && !videoBlob);
         entry.mediaReady = true;
         entry.complete = !!entry.textReady;
         return { track, coverBytes, videoBlob };
@@ -467,6 +529,19 @@ export class PreviewAudio {
     this.offset = 0;
     this.duration = 0;
     this.playing = false;
+    this.rate = 1;
+    this.mixBuses = new Map();
+  }
+  setMix(gains) {
+    for (const [kind, gain] of Object.entries(gains)) {
+      let bus = this.mixBuses.get(kind);
+      if (!bus) {
+        bus = this.context.createGain();
+        bus.connect(this.context.destination);
+        this.mixBuses.set(kind, bus);
+      }
+      bus.gain.value = gain;
+    }
   }
   currentSecond() {
     return this.playing
@@ -474,7 +549,7 @@ export class PreviewAudio {
           this.offset,
           Math.min(
             this.duration,
-            this.offset + this.context.currentTime - this.startedAt,
+            this.offset + (this.context.currentTime - this.startedAt) * this.rate,
           ),
         )
       : this.offset;
@@ -499,10 +574,25 @@ export class PreviewAudio {
     this.offset = Math.max(0, Math.min(this.duration, second));
     if (resume) this.start();
   }
-  start() {
+  setRate(rate) {
+    const resume = this.playing;
+    this.pause();
+    this.rate = rate;
+    if (resume) this.start();
+  }
+  replaceTimeline(events, segments) {
+    for (const source of this.voices) if (source.kind !== "track") {
+      source.stop(); source.disconnect(); this.voices.delete(source);
+    }
+    this.events = events; this.segments = segments;
+    this.eventIndex = lowerBound(events, this.currentSecond());
+    this.segmentIndex = lowerBound(segments, this.currentSecond(), "endSecond");
+    this.schedule();
+  }
+  start(startedAt = this.context.currentTime + 0.03) {
     if (this.playing) return;
     if (this.offset >= this.duration) this.offset = 0;
-    this.startedAt = this.context.currentTime + 0.03;
+    this.startedAt = startedAt;
     this.playing = true;
     this.eventIndex = lowerBound(this.events, this.offset);
     this.segmentIndex = lowerBound(this.segments, this.offset, "endSecond");
@@ -512,11 +602,14 @@ export class PreviewAudio {
         this.offset,
         this.track.duration,
         this.offset,
-        0.3,
+        1,
+        false,
+        this.rate,
+        "track",
       );
     this.schedule();
   }
-  voice(buffer, start, end, sourceOffset, gain, loop = false) {
+  voice(buffer, start, end, sourceOffset, gain, loop = false, sourceRate = 1, kind = "judge") {
     if (
       !buffer ||
       end <= this.offset ||
@@ -524,14 +617,16 @@ export class PreviewAudio {
     )
       return;
     const actualStart = Math.max(start, this.offset, this.currentSecond());
-    const when = this.startedAt + actualStart - this.offset;
-    const offset = sourceOffset + actualStart - start;
+    const when = this.startedAt + (actualStart - this.offset) / this.rate;
+    const offset = sourceOffset + (actualStart - start) / this.rate * sourceRate;
     const source = this.context.createBufferSource();
     const volume = this.context.createGain();
     source.buffer = buffer;
+    source.kind = kind;
     source.loop = loop;
+    source.playbackRate.value = sourceRate;
     volume.gain.value = gain;
-    source.connect(volume).connect(this.context.destination);
+    source.connect(volume).connect(this.mixBuses.get(kind) ?? this.context.destination);
     this.voices.add(source);
     source.onended = () => {
       this.voices.delete(source);
@@ -544,19 +639,19 @@ export class PreviewAudio {
     );
     if (Number.isFinite(end))
       source.stop(
-        Math.max(this.context.currentTime, this.startedAt + end - this.offset),
+        Math.max(this.context.currentTime, this.startedAt + (end - this.offset) / this.rate),
       );
   }
   schedule() {
     if (!this.playing) return;
-    const until = this.currentSecond() + 0.12;
+    const until = this.currentSecond() + 0.12 * this.rate;
     while (
       this.eventIndex < this.events.length &&
       this.events[this.eventIndex].second <= until
     ) {
       const event = this.events[this.eventIndex++];
       this.onSchedule?.(
-        Math.max(0, this.currentSecond() - event.second) * 1000,
+        Math.max(0, this.currentSecond() - event.second) / this.rate * 1000,
       );
       const end =
         event.nextSameKindSecond > event.second
@@ -568,6 +663,9 @@ export class PreviewAudio {
         end,
         0,
         event.gain,
+        false,
+        1,
+        event.kind,
       );
     }
     while (
@@ -576,7 +674,7 @@ export class PreviewAudio {
     ) {
       const span = this.segments[this.segmentIndex++];
       this.onSchedule?.(
-        Math.max(0, this.currentSecond() - span.startSecond) * 1000,
+        Math.max(0, this.currentSecond() - span.startSecond) / this.rate * 1000,
       );
       this.voice(
         this.buffers.get("touch_Hold_riser.wav") ??
@@ -584,8 +682,10 @@ export class PreviewAudio {
         span.startSecond,
         span.endSecond,
         span.sourceOffsetSecond,
-        0.09,
+        1,
         true,
+        1,
+        "touchhold",
       );
     }
   }
