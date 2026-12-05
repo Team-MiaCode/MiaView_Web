@@ -198,6 +198,8 @@ try {
     },
   );
   const firstFrame = page.frameLocator("#one iframe");
+  const skinPackRequests = () => requests.filter(url => /\/miacode-skins\.rcc(?:\.br)?$/.test(new URL(url).pathname)).length;
+  assert.equal(skinPackRequests(), 1, "Opening a chart loads the independent skin pack");
   assert.deepEqual(
     await firstFrame
       .locator("#qt-screen canvas")
@@ -348,6 +350,7 @@ try {
   assert.equal(state.settings.touchFlowSpeed, 9.25);
   assert.equal(state.settings.noteSkin, "SD");
   assert.equal(state.settings.skinJudgeEffectIndex, 1);
+  assert.equal(skinPackRequests(), 1, "Switching to SD reuses the loaded skin pack");
   assert.equal(state.settings.previewMode, "maimuri_dx_style");
   // Component UI and host API must share the same state and event boundary.
   await page.evaluate(() => { window.events.length = 0; });
