@@ -24,6 +24,9 @@ function createSiteInput(directory, withDemo = false) {
     ["examples/sdk-preview/index.html", '<!doctype html><head><title>SDK</title></head><body></body>'],
     ["examples/sdk-preview/app.mjs", "export {};\n"],
     ["examples/sdk-preview/page.css", "body {}\n"],
+    ["preview/index.html", "<!doctype html><title>Lightweight player</title>"],
+    ["preview/renderer/build-identity.json", '{"product":"preview"}\n'],
+    ["preview/renderer/sfx/break.mp3", "lightweight sound"],
   ]) {
     const target = join(directory, relative);
     mkdirSync(dirname(target), { recursive: true });
@@ -31,7 +34,7 @@ function createSiteInput(directory, withDemo = false) {
   }
 }
 
-test("compose-pages uses feature examples/sdk-preview and retains legacy compatibility redirect", () => {
+test("compose-pages publishes the lightweight player and preserves both SDK demo URLs", () => {
   const work = mkdtempSync(join(tmpdir(), "miaview-compose-pages-"));
   const main = join(work, "main");
   const feature = join(work, "feature");
@@ -47,6 +50,8 @@ test("compose-pages uses feature examples/sdk-preview and retains legacy compati
       env: { ...process.env, MAIN_SHA: mainSha, FEATURE_SHA: featureSha },
     });
     assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(readFileSync(join(output, "feature/preview/renderer/sfx/break.mp3"), "utf8"), "lightweight sound");
+    assert.equal(existsSync(join(output, "feature/preview/renderer/sfx/break.wav")), false);
     assert.equal(existsSync(join(output, "feature/examples/sdk-preview/index.html")), true);
     const legacyHtml = readFileSync(join(output, "standalone-preview/examples/sdk-preview/index.html"), "utf8");
     assert.ok(legacyHtml.includes('<base href="../../../feature/examples/sdk-preview/">'));
@@ -58,6 +63,12 @@ test("compose-pages uses feature examples/sdk-preview and retains legacy compati
       path: "/feature/examples/sdk-preview/",
       legacyPath: "/standalone-preview/examples/sdk-preview/",
     });
+    writeFileSync(join(feature, "preview/renderer/build-identity.json"), '{"product":"editor"}\n');
+    const rejected = spawnSync(process.execPath, [resolve(root, "scripts/compose-pages.mjs"), main, feature, join(work, "invalid")], {
+      cwd: root, encoding: "utf8",
+    });
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /must include the lightweight preview runtime/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

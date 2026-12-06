@@ -14,6 +14,9 @@ for (const directory of [main, feature]) {
 }
 for (const file of ["index.html", "app.mjs", "page.css"])
   if (!existsSync(resolve(demo, file))) throw new Error(`SDK demo is missing ${file}: ${demo}`);
+const previewIdentity = resolve(feature, "preview/renderer/build-identity.json");
+if (!existsSync(previewIdentity) || JSON.parse(readFileSync(previewIdentity, "utf8")).product !== "preview")
+  throw new Error("Feature Pages must include the lightweight preview runtime");
 mkdirSync(output, { recursive: true });
 const publishedBranches = new Set([resolve(main, "feature"), resolve(main, "standalone-preview")]);
 cpSync(main, output, { recursive: true, filter: path => !publishedBranches.has(path) });

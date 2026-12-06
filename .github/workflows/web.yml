@@ -73,12 +73,14 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser && npm run test:ui && npm run test:pages
-      - run: npm run build:pages && npm run sync:products -- --runtime && npm run check:products
+      - run: npm run sync:products -- --runtime && npm run check:products
       - run: npm run build:preview-static
+      - run: npm run build:pages -- build-devtools/pages build-devtools/preview-static
       - run: npm run build:sdk-preview-demo
       - name: Validate feature Pages prefix
         env:
           MIACODE_PAGES_PREFIX: /MiaView_Web/feature/
+          MIACODE_PAGES_PREVIEW_STATIC: build-devtools/preview-static
         run: npm run test:pages
       - uses: actions/upload-artifact@v4
         with:
@@ -309,7 +311,17 @@ jobs:
           version=$(node -p "JSON.parse(require('fs').readFileSync('native/toolchain.json')).emscriptenVersion")
           .deps/emsdk/emsdk install "$version"
           .deps/emsdk/emsdk activate "$version"
-      - run: npm run check:repo && npm test && npm run build:native && npm run check:source && npm run build:pages -- build-devtools/pages
+      - run: npm run check:repo && npm test && npm run build:native && npm run check:source
+      - name: Package alternate Pages
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            npm ci
+            npm run sync:products -- --runtime
+            npm run build:preview-static
+            npm run build:pages -- build-devtools/pages build-devtools/preview-static
+          else
+            npm run build:pages -- build-devtools/pages
+          fi
       - run: git rev-parse HEAD > build-devtools/pages/source-revision.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -504,6 +516,7 @@ jobs:
       (needs.prepare-pages.result == 'success' && needs.ui-acceptance.result == 'success' && needs.functional-acceptance.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       pages: write
       id-token: write
     concurrency:
@@ -517,15 +530,23 @@ jobs:
       - uses: actions/deploy-pages@v4
         id: deployment
 
-      - name: Download Pages artifact
+      - name: Download composed Pages artifact
         uses: actions/download-artifact@v4
         with:
-          name: miaview-pages
-          path: artifacts/pages
+          name: github-pages
+          path: build-devtools/edgeone-artifact
+
+      - name: Extract composed Pages for EdgeOne
+        run: |
+          mkdir -p build-devtools/edgeone-pages
+          tar -xf build-devtools/edgeone-artifact/artifact.tar -C build-devtools/edgeone-pages
+          test -f build-devtools/edgeone-pages/deployment.json
+          test -f build-devtools/edgeone-pages/feature/preview/index.html
+          test -f build-devtools/edgeone-pages/standalone-preview/examples/sdk-preview/index.html
 
       - name: Deploy to EdgeOne Pages
         uses: TencentEdgeOne/edgeone-pages-action@v1
         with:
           token: ${{ secrets.EDGEONE_API_TOKEN }}
           project-name: "miaview"
-          build-path: "./artifacts/pages"
+          build-path: "./build-devtools/edgeone-pages"

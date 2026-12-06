@@ -37,4 +37,7 @@ test("cross-origin picker restrictions use folder input and downloadable save ta
   const service = new BrowserFiles({ pickDirectory: blocked, pickSaveFile: blocked, readDirectory: async () => files });
   assert.deepEqual((await service.openFolder()).files, files);
   assert.deepEqual(await service.saveTarget(null, true, { all: true, files: [["Song/maidata.txt", files[0]]] }), { filePath: "maidata.txt", download: true });
+  assert.deepEqual(await service.saveTarget({ fileHandle: {}, filePath: "maidata.txt" }, false, {
+    all: true, files: [["track.mp3", new File(["audio"], "track.mp3")]],
+  }), { filePath: "maidata.txt", download: true });
 });

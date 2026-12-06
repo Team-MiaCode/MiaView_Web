@@ -2,6 +2,7 @@ import { cpSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, existsSyn
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { verifyPreviewStatic } from "./verify-preview-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const checked = spawnSync(process.execPath, [resolve(root, "scripts/verify.mjs")], {
@@ -10,7 +11,9 @@ const checked = spawnSync(process.execPath, [resolve(root, "scripts/verify.mjs")
 if (checked.error || checked.status !== 0)
   throw new Error(checked.error?.message ?? checked.stderr ?? "Build and verify the renderer before packaging Pages");
 const output = resolve(root, process.argv[2] ?? "build-devtools/pages");
+const previewStatic = process.argv[3] && resolve(root, process.argv[3]);
 if (existsSync(output)) throw new Error(`Use an empty Pages output directory: ${output}`);
+if (previewStatic) verifyPreviewStatic(previewStatic, "dual");
 mkdirSync(output, { recursive: true });
 const wasmFiles = new Map();
 function copyRenderer(source, target) {
@@ -61,7 +64,8 @@ if (existsSync(resolve(root, "products/preview/index.html"))) {
   copyEntry("index.html", "editor/index.html", html => html.replace("<head>", '<head>\n    <base href="../">'));
   const shared = source => source.replace(/(^|["'])\.?\/(sdk|ui|services)\//g, "$1../$2/")
     .replace(/(["'])(sdk|ui|services)\//g, "$1../$2/");
-  for (const name of ["index.html", "app.mjs", "page.css"])
+  if (previewStatic) cpSync(previewStatic, resolve(output, "preview"), { recursive: true });
+  else for (const name of ["index.html", "app.mjs", "page.css"])
     copyEntry(`products/preview/${name}`, `preview/${name}`, shared);
   for (const product of ["editor", "preview"]) {
     copyEntry("examples/pages.html", `${product}/examples/index.html`, html =>

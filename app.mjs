@@ -611,10 +611,12 @@ export function createWorkbench(container, options = {}) {
     if (!workbench.documentSession.hasDocument) return;
     const savingProject = project;
     const section = all || saveAs ? 0 : viewState.activeEditorKey.startsWith("difficulty:") ? workbench.documentSession.activeDifficultyId : -1;
-    const target = await fileService.saveTarget(savingProject.binding, saveAs, { ...savingProject, all: all || saveAs });
+    const binding = savingProject.binding;
+    const target = await fileService.saveTarget(binding, saveAs, { ...savingProject, all: all || saveAs });
     if (!target) return;
+    const followsBinding = !saveAs && !target.copyResources && target.fileHandle && target.fileHandle === binding?.fileHandle;
     const operation = savePending.then(() => saveDocument(savingProject,
-      !saveAs && savingProject.binding?.fileHandle ? savingProject.binding : target, section));
+      followsBinding && savingProject.binding?.fileHandle ? savingProject.binding : target, section));
     savePending = operation.catch(() => {});
     return operation;
   };
@@ -626,6 +628,9 @@ export function createWorkbench(container, options = {}) {
     const generation = workbench.documentSession.documentOpenGeneration;
     const saved = await preview.getDocumentSaveText(section);
     const resources = { ...savingProject, files: [...savingProject.files], input: { ...savingProject.input }, resourceChanges: [...savingProject.resourceChanges] };
+    // A pending import can finish after the file picker chose a text-only target.
+    if (section === 0 && resources.files.length && target.fileHandle && !target.directoryHandle)
+      target = { filePath: savingProject.filePath, download: true };
     const mapping = path => target.copyResources ? relocatePath(path, resources.resourceRoot, target.resourceRoot) : path;
     const entries = target.copyResources ? resources.files.map(([path, file]) => [mapping(path), file]) : resources.resourceChanges;
     let rebindMedia = {};

@@ -32,6 +32,7 @@ try {
     await page.addInitScript(fallback => {
       if (fallback) { delete window.showDirectoryPicker; delete window.showSaveFilePicker; return; }
       window.showDirectoryPicker = async options => options.id === "miacode-project-save" ? copyDirectory : testDirectory;
+    window.showSaveFilePicker = async () => window.singleFile;
     }, fallback);
     await observeFilePicker(page);
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
@@ -124,6 +125,31 @@ try {
   await page.evaluate(() => document.getElementById("workbench").editor.ready); await page.locator(".recent-open").first().click();
   await page.waitForFunction(() => document.getElementById("workbench").editor.workbench.documentSession.filePath === "Copy/maidata.txt");
   assert.equal((await doc(page)).audio, "Copy/track.wav"); assert.equal((await doc(page)).video, "");
+  await page.evaluate(async () => {
+    const editor = document.getElementById("workbench").editor;
+    const root = await navigator.storage.getDirectory();
+    window.singleFile = await root.getFileHandle("maidata.txt", { create: true });
+    window.copyDirectory = await root.getDirectoryHandle("SingleToFolder", { create: true });
+    await editor.load({ maidata: "&title=单文件保存测试\n&inote_5=(120){4}1,E\n" });
+    await editor.command("file.saveAll");
+    window.originalSingleText = await (await singleFile.getFile()).text();
+  });
+  await importFile(page, "audio", join(folder, "track.wav"));
+  assert.equal((await doc(page)).mediaDirty, true);
+  await command(page, "document.metadataTitle", { value: "工程保存测试" });
+  await command(page, "file.saveAll");
+  const directorySave = await page.evaluate(async () => ({
+    previous: await (await singleFile.getFile()).text(),
+    original: originalSingleText,
+    source: await (await (await copyDirectory.getFileHandle("maidata.txt")).getFile()).text(),
+    audioSize: (await (await copyDirectory.getFileHandle("track.wav")).getFile()).size,
+  }));
+  assert.equal(directorySave.previous, directorySave.original);
+  assert.match(directorySave.source, /&title=工程保存测试/);
+  assert.equal(directorySave.audioSize, wave.length);
+  assert.equal((await doc(page)).filePath, "SingleToFolder/maidata.txt");
+  assert.equal((await doc(page)).audio, "SingleToFolder/track.wav");
+  assert.equal((await doc(page)).mediaDirty, false);
   assert.deepEqual(errors, []); records.push({ staged, persisted, copied, restored: await doc(page) });
   await page.close();
 

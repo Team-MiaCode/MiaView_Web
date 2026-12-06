@@ -58,7 +58,8 @@ export class BrowserFiles {
     return { files, handles, directoryHandle };
   }
   async saveTarget(binding, saveAs = false, project = {}) {
-    if ((saveAs || project.all && !binding?.directoryHandle) && project.files?.length && this.pickDirectory) {
+    const needsProjectTarget = (saveAs || project.all && !binding?.directoryHandle) && project.files?.length;
+    if (needsProjectTarget && this.pickDirectory) {
       let directoryHandle;
       try { directoryHandle = await this.pickDirectory({ id: "miacode-project-save", mode: "readwrite" }); }
       catch (error) { if (error.name === "AbortError") return null; if (error.name !== "SecurityError") throw error; }
@@ -69,6 +70,7 @@ export class BrowserFiles {
         return { fileHandle, filePath, directoryHandle, resourceRoot: directoryHandle.name, copyResources: true };
       }
     }
+    if (needsProjectTarget) return { filePath: binding?.filePath || "maidata.txt", download: true };
     let handle = saveAs ? null : binding?.fileHandle;
     if (handle?.queryPermission && await handle.queryPermission({ mode: "readwrite" }) !== "granted") {
       if (await handle.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("请选择允许写入的谱面文件");
