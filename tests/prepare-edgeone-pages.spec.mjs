@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { prepareEdgeOnePages } from "../scripts/prepare-edgeone-pages.mjs";
 
@@ -60,4 +64,62 @@ test("EdgeOne packaging rejects missing or incorrect Brotli data before replacin
   put("renderer/large.wasm.br", brotliCompressSync(moduleHeader));
   assert.throws(() => prepareEdgeOnePages(root, limit), /Brotli bytes do not match WASM/);
   assert.deepEqual(readFileSync(join(root, "renderer/large.wasm")), largeWasm);
+});
+
+test("EdgeOne verification follows a signed access redirect and checks the published bytes", async t => {
+  const { root, put } = fixture(t);
+  const files = new Map([
+    ["/deployment.json", JSON.stringify({ feature: { branch: "WebEditorDev", commit: "test-revision" } })],
+    ["/feature/app.mjs", "export {};"],
+    ["/feature/preview/renderer/build-identity.json", "{}"],
+    ["/standalone-preview/examples/sdk-preview/index.html", "<!doctype html>"],
+    ["/renderer/artifact-manifest.json", JSON.stringify({ files: [{
+      path: "large.wasm", byteSize: largeWasm.length,
+      sha256: createHash("sha256").update(largeWasm).digest("hex"),
+    }] })],
+  ]);
+  for (const [path, bytes] of files) put(path.slice(1), bytes);
+  put("renderer/large.wasm", largeWasm);
+  put("renderer/large.wasm.br", brotliCompressSync(largeWasm));
+  prepareEdgeOnePages(root, limit);
+
+  const server = createServer((request, response) => {
+    const { pathname, searchParams } = new URL(request.url, "http://localhost");
+    if (searchParams.get("eo_token") === "test-token" && searchParams.get("eo_time") === "123" &&
+        searchParams.get("revision") === "test-revision") {
+      return response.writeHead(302, {
+        Location: pathname,
+        "Set-Cookie": ["eo_session=verified; Path=/; HttpOnly", "eo_time=123; Path=/"],
+      }).end();
+    }
+    if (request.headers.cookie !== "eo_session=verified; eo_time=123") return response.writeHead(401).end();
+    if (pathname === "/renderer/large.wasm") {
+      return response.writeHead(200, { "Content-Encoding": "br", "Content-Type": "application/wasm" })
+        .end(readFileSync(join(root, "renderer/large.wasm")));
+    }
+    const bytes = files.get(pathname.endsWith("/") ? pathname + "index.html" : pathname);
+    return response.writeHead(bytes === undefined ? 404 : 200).end(bytes);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const mockSigning = `
+    import assert from "node:assert/strict";
+    const fetchFile = globalThis.fetch;
+    globalThis.fetch = (url, options) => {
+      if (url !== "https://pages-api.edgeone.ai/v1") return fetchFile(url, options);
+      assert.equal(options.method, "POST");
+      assert.equal(options.headers.authorization, "Bearer test-signing-key");
+      assert.deepEqual(JSON.parse(options.body), {
+        Action: "DescribePagesEncipherToken", Text: "127.0.0.1",
+      });
+      return Response.json({ Code: 0, Data: { Response: { Token: "test-token", Timestamp: 123 } } });
+    };
+  `;
+  const verifier = fileURLToPath(new URL("../scripts/verify-edgeone-pages.mjs", import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--import", "data:text/javascript," + encodeURIComponent(mockSigning),
+    verifier, root, `http://127.0.0.1:${server.address().port}/`,
+  ], { env: { ...process.env, EDGEONE_API_TOKEN: "test-signing-key" } });
+  assert.match(stdout, /Verified EdgeOne deployment for WebEditorDev test-revision/);
 });

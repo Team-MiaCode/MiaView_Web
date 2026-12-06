@@ -20,6 +20,8 @@ const compressedPaths = (config.headers ?? [])
   .map(rule => rule.source.slice(1));
 
 let previewParameters;
+const redirectStatuses = new Set([301, 302, 303, 307, 308]);
+
 async function signPreview() {
   const apiToken = process.env.EDGEONE_API_TOKEN;
   assert.ok(apiToken, "EdgeOne preview access requires EDGEONE_API_TOKEN");
@@ -40,13 +42,30 @@ async function signPreview() {
 
 async function request(path, encoding) {
   const url = new URL(path, baseUrl);
-  const options = {
-    headers: { "accept-encoding": encoding, "cache-control": "no-cache" },
-    redirect: "error",
-  };
-  const fetchFile = () => {
+  const fetchFile = async () => {
     url.search = new URLSearchParams({ revision: deployment.feature.commit, ...previewParameters });
-    return fetch(url, { ...options, signal: AbortSignal.timeout(60_000) });
+    const headers = new Headers({ "accept-encoding": encoding, "cache-control": "no-cache" });
+    const cookies = new Map();
+    const signal = AbortSignal.timeout(60_000);
+    let target = url;
+    for (let redirects = 0; ; redirects++) {
+      const response = await fetch(target, { headers, redirect: "manual", signal });
+      if (!redirectStatuses.has(response.status)) return response;
+
+      const location = response.headers.get("location");
+      await response.body?.cancel();
+      assert.ok(redirects < 5, `Too many redirects for ${url.pathname}`);
+      assert.ok(location && URL.canParse(location, target), `Invalid redirect for ${url.pathname}`);
+      target = new URL(location, target);
+      assert.ok(target.origin === baseUrl.origin, `Cross-origin redirect for ${url.pathname}`);
+
+      // The signed URL can exchange its query parameters for cookies on a redirect.
+      for (const header of response.headers.getSetCookie()) {
+        const [cookie] = header.split(";", 1);
+        cookies.set(cookie.slice(0, cookie.indexOf("=")), cookie);
+      }
+      if (cookies.size) headers.set("cookie", [...cookies.values()].join("; "));
+    }
   };
   let response = await fetchFile();
   if (response.status === 401 && !previewParameters) {
