@@ -561,3 +561,6 @@ jobs:
           token: ${{ secrets.EDGEONE_API_TOKEN }}
           project-name: "miaview"
           build-path: "./build-devtools/edgeone-pages"
+
+      - name: Verify published EdgeOne files
+        run: node deployment-source/scripts/verify-edgeone-pages.mjs build-devtools/edgeone-pages https://miaview.edgeone.run/
