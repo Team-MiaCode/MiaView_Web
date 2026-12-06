@@ -517,6 +517,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       actions: read
+      contents: read
       pages: write
       id-token: write
     concurrency:
@@ -543,6 +544,16 @@ jobs:
           test -f build-devtools/edgeone-pages/deployment.json
           test -f build-devtools/edgeone-pages/feature/preview/index.html
           test -f build-devtools/edgeone-pages/standalone-preview/examples/sdk-preview/index.html
+
+      - uses: actions/checkout@v4
+        with:
+          path: deployment-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fit WASM assets to the EdgeOne size limit
+        run: node deployment-source/scripts/prepare-edgeone-pages.mjs build-devtools/edgeone-pages
 
       - name: Deploy to EdgeOne Pages
         uses: TencentEdgeOne/edgeone-pages-action@v1
