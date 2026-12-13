@@ -150,7 +150,73 @@ try {
   assert.equal((await doc(page)).filePath, "SingleToFolder/maidata.txt");
   assert.equal((await doc(page)).audio, "SingleToFolder/track.wav");
   assert.equal((await doc(page)).mediaDirty, false);
-  assert.deepEqual(errors, []); records.push({ staged, persisted, copied, restored: await doc(page) });
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const shared = await root.getDirectoryHandle("SharedCollection", { create: true });
+    const common = await shared.getDirectoryHandle("common", { create: true });
+    const chartA = await shared.getDirectoryHandle("A", { create: true });
+    const chartB = await shared.getDirectoryHandle("B", { create: true });
+    const clip = await (await fetch("./tests/fixtures/bg-pattern.webm")).blob();
+    const writeOpfs = async (dir, name, data) => {
+      const handle = await dir.getFileHandle(name, { create: true });
+      const stream = await handle.createWritable();
+      await stream.write(data);
+      await stream.close();
+    };
+    await writeOpfs(common, "clip.webm", clip);
+    await writeOpfs(chartA, "maidata.txt", "&title=共享测试A\n&video=../common/clip.webm\n&inote_5=(120){4}1,E\n");
+    await writeOpfs(chartB, "maidata.txt", "&title=共享测试B\n&video=../common/clip.webm\n&inote_5=(120){4}2,E\n");
+    window.sharedDirectory = shared;
+    window.testDirectory = shared;
+    window.sharedClipSize = clip.size;
+  });
+  async function openSharedChart(label) {
+    const opening = page.evaluate(() => document.getElementById("workbench").editor.command("file.open"));
+    const selector = page.getByRole("dialog", { name: "选择谱面文件夹" });
+    await selector.waitFor();
+    await selector.getByLabel("谱面文件夹").selectOption({ label });
+    await selector.getByRole("button", { name: "打开", exact: true }).click();
+    await opening;
+  }
+  await openSharedChart("SharedCollection/A");
+  assert.equal((await doc(page)).video, "SharedCollection/common/clip.webm");
+  assert.equal((await doc(page)).previewError, undefined);
+  await command(page, "page.metadata");
+  await page.locator(".metadata-video").getByRole("button", { name: "移除", exact: true }).click();
+  await page.getByRole("dialog", { name: "移除 PV" }).getByRole("button", { name: "移除", exact: true }).click();
+  await command(page, "file.flushRecovery");
+  assert.equal((await doc(page)).video, "");
+  await command(page, "file.saveAll");
+  const afterRemove = await page.evaluate(async () => {
+    const common = await sharedDirectory.getDirectoryHandle("common");
+    const names = [];
+    for await (const handle of common.values()) names.push(handle.name);
+    const clip = await (await common.getFileHandle("clip.webm")).getFile();
+    const textA = await (await (await (await sharedDirectory.getDirectoryHandle("A")).getFileHandle("maidata.txt")).getFile()).text();
+    return { names, clipSize: clip.size, textA };
+  });
+  assert.deepEqual(afterRemove.names, ["clip.webm"]);
+  assert.equal(afterRemove.clipSize, await page.evaluate(() => window.sharedClipSize));
+  assert.doesNotMatch(afterRemove.textA, /&video=/);
+  await openSharedChart("SharedCollection/B");
+  assert.equal((await doc(page)).video, "SharedCollection/common/clip.webm");
+  assert.equal((await doc(page)).previewError, undefined);
+  await command(page, "page.metadata");
+  await importFile(page, "video", resolve("tests/fixtures/bg-pattern.webm"));
+  assert.equal((await doc(page)).video, "SharedCollection/B/pv.webm");
+  await command(page, "file.saveAll");
+  const afterReplace = await page.evaluate(async () => {
+    const common = await sharedDirectory.getDirectoryHandle("common");
+    const names = [];
+    for await (const handle of common.values()) names.push(handle.name);
+    const bNames = [];
+    for await (const handle of (await sharedDirectory.getDirectoryHandle("B")).values()) bNames.push(handle.name);
+    return { names, bNames };
+  });
+  assert.deepEqual(afterReplace.names, ["clip.webm"]);
+  assert.ok(afterReplace.bNames.includes("pv.webm"));
+
+  assert.deepEqual(errors, []); records.push({ staged, persisted, copied, restored: await doc(page), afterRemove, afterReplace });
   await page.close();
 
   const fallback = await setup(true), other = fallback.page;

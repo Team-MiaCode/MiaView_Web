@@ -22,6 +22,13 @@ try {
       if (window.saveDestination) return saveDestination;
       throw new DOMException("cancel", "AbortError");
     };
+    for (const Proto of [FileSystemHandle?.prototype, FileSystemDirectoryHandle.prototype, FileSystemFileHandle.prototype].filter(Boolean)) {
+      const queryPermission = Proto.queryPermission;
+      Proto.queryPermission = async function (...args) {
+        if (window.denyProtectedSong && ["ProtectedSong", "maidata.txt"].includes(this.name)) return "denied";
+        return queryPermission ? queryPermission.apply(this, args) : "granted";
+      };
+    }
     const createWritable = FileSystemFileHandle.prototype.createWritable;
     FileSystemFileHandle.prototype.createWritable = async function (...args) {
       const stream = await createWritable.apply(this, args);
@@ -181,6 +188,39 @@ try {
   await command("document.revertDifficulty", { difficulty: 5 });
   assert.equal((await getDocument()).chartText, "(120){4}2,3,E");
   assert.equal((await getDocument()).dirty, false);
+  await page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    window.protectedDirectory = await root.getDirectoryHandle("ProtectedSong", { create: true });
+    window.protectedFile = await protectedDirectory.getFileHandle("maidata.txt", { create: true });
+    const stream = await protectedFile.createWritable();
+    await stream.write("&title=恢复副本测试\n&lv_5=10\n&inote_5=(120){4}1,2,E\n");
+    await stream.close();
+    window.testDirectory = protectedDirectory;
+    await document.getElementById("workbench").editor.command("file.open");
+  });
+  await input.fill("(120){4}9,9,E"); await command("file.flushRecovery");
+  const protectedId = await page.evaluate(() => document.getElementById("workbench").editor.workbench.documentSession.recentDocuments.find(record => record.path === "ProtectedSong/maidata.txt").id);
+  await page.evaluate(() => document.getElementById("workbench").editor.load({ maidata: "&title=切换占位\n&lv_5=10\n&inote_5=(120){4}1,E\n" }));
+  await page.evaluate(() => { window.denyProtectedSong = true; });
+  await page.evaluate(id => { window.recovering = document.getElementById("workbench").editor.command("file.openRecent", { id }); }, protectedId);
+  await page.getByRole("dialog", { name: "谱面路径无法打开" }).getByRole("button", { name: "打开恢复副本", exact: true }).click();
+  await page.evaluate(() => recovering);
+  assert.equal((await getDocument()).chartText, "(120){4}9,9,E");
+  await page.evaluate(async () => {
+    window.denyProtectedSong = false;
+    const root = await navigator.storage.getDirectory();
+    window.recoveredTarget = await root.getFileHandle("recovered-copy.txt", { create: true });
+    window.saveDestination = window.recoveredTarget;
+  });
+  await input.fill("(120){4}6,6,E"); await command("file.flushRecovery");
+  await command("file.save");
+  const recoveredResult = await page.evaluate(async () => ({
+    original: await (await protectedFile.getFile()).text(),
+    recovered: await (await recoveredTarget.getFile()).text(),
+  }));
+  assert.match(recoveredResult.original, /&inote_5=\(120\)\{4\}1,2,E/);
+  assert.match(recoveredResult.recovered, /&inote_5=\(120\)\{4\}6,6,E/);
+
   assert.deepEqual(errors, []);
   const output = resolve("artifacts/project-files"); mkdirSync(output, { recursive: true });
   writeFileSync(resolve(output, "results.json"), JSON.stringify({ partial, partialDisk, saved, savedText, recovered, inventory, errors }, null, 2) + "\n");

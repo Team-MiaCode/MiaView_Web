@@ -44,8 +44,13 @@ export function hydrateProjectResources(record) {
 }
 export function stageResource(files, filePath, kind, file, selectedPath = "") {
   const directory = chartDirectory(filePath), updated = new Map(files), writes = new Map();
-  const candidates = [...updated].filter(([path]) => path === selectedPath || path.startsWith(directory)
-    && resourceNames[kind].includes(path.slice(directory.length).toLowerCase()));
+  const siblingCharts = [...updated.keys()]
+    .filter(path => path !== filePath && path.split("/").at(-1).toLowerCase() === "maidata.txt")
+    .map(path => chartDirectory(path))
+    .filter(other => other !== directory && other.startsWith(directory));
+  const ownFile = path => path.startsWith(directory) && !siblingCharts.some(other => path.startsWith(other));
+  const candidates = [...updated].filter(([path]) => ownFile(path) && (path === selectedPath
+    || resourceNames[kind].includes(path.slice(directory.length).toLowerCase())));
   let target;
   if (file) {
     const extension = file.name.split(".").at(-1).toLowerCase();

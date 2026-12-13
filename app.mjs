@@ -699,7 +699,7 @@ export function createWorkbench(container, options = {}) {
     if (changingProject !== project) return false;
     if (choice === "save") { await save(true); return !workbench.documentSession.dirty; }
     if (choice === "discard") {
-      if (project.mediaDirty) {
+      if (project.mediaDirty || ["audio", "cover", "video"].some(kind => project.input[kind] !== project.savedInput[kind])) {
         await preview.setResources(Object.fromEntries(["audio", "cover", "video"].map(kind => [kind, project.savedInput[kind] || null])));
         project.input = { ...project.savedInput }; project.files = [...project.savedFiles]; project.resourceChanges = []; project.mediaDirty = false;
       }
@@ -1286,7 +1286,7 @@ export function createWorkbench(container, options = {}) {
         record = records.find(record => record.id === selected);
       }
       if (!await confirmDocumentChange()) return;
-      const saved = await projectStore.get(record.id);
+      let saved = await projectStore.get(record.id);
       const diskBytes = saved ? await fileService.readProjectSource(saved) : null;
       if (!saved || !diskBytes && (saved.binding?.fileHandle || saved.binding?.directoryHandle)) {
         const choice = await new Promise(resolve => openDialog(container, {
@@ -1297,6 +1297,7 @@ export function createWorkbench(container, options = {}) {
         }));
         if (choice === "remove") await command("file.removeRecent", { id: record.id });
         if (choice !== "recover") return;
+        saved = { ...saved, binding: undefined };
       }
       record = hydrateProjectResources(await fileService.restoreProjectResources(saved));
       let restoreEdits = record.dirty;
