@@ -69,11 +69,11 @@ jobs:
           version=$(node -p "JSON.parse(require('fs').readFileSync('native/toolchain.json')).emscriptenVersion")
           .deps/emsdk/emsdk install "$version"
           .deps/emsdk/emsdk activate "$version"
-      - run: npm run build:native && npm run check:source
+      - run: npm run build:native && npm run check:source && npm run build:native:preview
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser && npm run test:ui && npm run test:pages
-      - run: npm run sync:products -- --runtime && npm run check:products
+      - run: npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime && npm run check:products
       - run: npm run build:preview-static
       - run: npm run build:pages -- build-devtools/pages build-devtools/preview-static
       - run: npm run build:sdk-preview-demo
@@ -96,6 +96,12 @@ jobs:
             preview-window.html
             backend
             README.md
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miaview-preview-runtime
+          path: build-devtools/preview-runtime
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
@@ -148,6 +154,10 @@ jobs:
           path: .
       - uses: actions/download-artifact@v4
         with:
+          name: miaview-preview-runtime
+          path: build-devtools/preview-runtime
+      - uses: actions/download-artifact@v4
+        with:
           name: miaview-preview-static
           path: build-devtools/preview-static
       - uses: actions/download-artifact@v4
@@ -191,6 +201,10 @@ jobs:
         with:
           name: miaview-preview
           path: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-preview-runtime
+          path: build-devtools/preview-runtime
       - run: npm run check:source
       - run: npm install --no-save --package-lock=false playwright@1.62.1
       - name: Use Ubuntu HTTPS package mirror
@@ -239,6 +253,10 @@ jobs:
         with:
           name: miaview-preview
           path: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: miaview-preview-runtime
+          path: build-devtools/preview-runtime
       - run: npm run check:source
       - name: Use Ubuntu HTTPS package mirror
         run: printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt
@@ -256,7 +274,7 @@ jobs:
           DEBUG: pw:browser
           MIACODE_TEST_ENGINES: chromium,firefox,webkit
           MIACODE_DENSITY_ENGINES: chrome,msedge,firefox,webkit
-        run: xvfb-run --auto-servernum bash -e -c 'npm run test:source-wrap && npm run test:workbench && npm run test:density && npm run test:gallery && npm run test:folder && npm run test:cover && npm run test:transport && npm run test:timeline && npm run test:document && npm run test:analysis-ui && npm run test:editor-tabs && npm run test:workbench-chrome && npm run test:source-editor-ui && npm run test:ime && npm run test:stage1 && npm run sync:products -- --runtime && npm run test:editor-template'
+        run: xvfb-run --auto-servernum bash -e -c 'npm run test:source-wrap && npm run test:workbench && npm run test:density && npm run test:gallery && npm run test:folder && npm run test:cover && npm run test:transport && npm run test:timeline && npm run test:document && npm run test:analysis-ui && npm run test:editor-tabs && npm run test:workbench-chrome && npm run test:source-editor-ui && npm run test:ime && npm run test:stage1 && npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime && npm run test:editor-template'
       - name: Validate independent products and cross-origin embeds
         env:
           DEBUG: pw:browser
@@ -316,7 +334,8 @@ jobs:
         run: |
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             npm ci
-            npm run sync:products -- --runtime
+            npm run build:native:preview
+            npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime
             npm run build:preview-static
             npm run build:pages -- build-devtools/pages build-devtools/preview-static
           else

@@ -42,6 +42,7 @@
     "test:ui": "node tests/ui-smoke.mjs",
     "test:pages": "node tests/pages-smoke.mjs",
     "build:native": "node native/build.mjs",
+    "build:native:preview": "node native/build.mjs --preview-only",
     "sync:artifacts": "node native/artifacts.mjs",
     "sync:ui": "node scripts/sync-ui.mjs && python scripts/sync-note-icons.py",
     "sync:fonts": "node scripts/sync-font.mjs",

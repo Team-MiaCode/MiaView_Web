@@ -19,7 +19,12 @@ const qtRoot = resolve(process.env.MIACODE_QT_ROOT ?? join(root, ".deps/qt", too
 const installedHost = join(qtRoot, process.platform === "win32" ? "msvc2022_64" : "gcc_64");
 const qtHost = resolve(process.env.MIACODE_QT_HOST_PATH ?? installedHost);
 const emsdk = resolve(process.env.MIACODE_EMSDK_ROOT ?? join(root, ".deps/emsdk"));
-const build = resolve(process.env.MIACODE_BUILD_DIR ?? join(root, previewOnly ? "build-devtools/native-preview" : "build-devtools"));
+const configuredBuildDir = process.env.MIACODE_BUILD_DIR ? resolve(process.env.MIACODE_BUILD_DIR) : null;
+const build = previewOnly
+  ? (configuredBuildDir
+      ? (configuredBuildDir.replace(/[\\/]+$/, "").endsWith("native-preview") ? configuredBuildDir : join(configuredBuildDir, "native-preview"))
+      : join(root, "build-devtools/native-preview"))
+  : (configuredBuildDir ?? join(root, "build-devtools"));
 const outputArg = process.argv.find(arg => arg.startsWith("--output="))?.slice(9);
 const publicRoot = resolve(root, outputArg ?? (previewOnly ? "build-devtools/preview-runtime" : "renderer"));
 const jobs = Number(process.env.MIACODE_BUILD_JOBS ?? 4);

@@ -13,7 +13,7 @@
 | `ui/` | 播放面板、设置组件、样式、字体及图标 |
 | `services/` | 播放器使用的共享资源与设置服务 |
 
-若构建产物过期，可对同一提交重新运行工作流，或按[源码构建说明](../README.md#从源码构建)构建原生运行时，再执行 `npm run sync:products -- --runtime` 与 `npm run build:preview-static`，从 `build-devtools/preview-static` 提取这四个目录。
+若构建产物过期，可对同一提交重新运行工作流，或按[源码构建说明](../README.md#从源码构建)构建完整编辑器与纯预览原生运行时（`npm run build:native` 与 `npm run build:native:preview`），再执行 `npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime` 与 `npm run build:preview-static`，从 `build-devtools/preview-static` 提取这四个目录。
 
 部署时保留目录内的文件和相对路径，四个目录按同一版本一起更新。`.mjs` 使用 JavaScript MIME 类型，`.wasm` 使用 `application/wasm`。确认 `/miaview/sdk/index.mjs`、`/miaview/renderer/index.html` 和 `/miaview/renderer/build-identity.json` 可访问。支持 HTTP、HTTPS、localhost 和局域网地址；示例使用 `diagnostics: false`，这组配置只需静态文件。跨域资源读取、混合内容和媒体编码能力遵循浏览器策略。
 

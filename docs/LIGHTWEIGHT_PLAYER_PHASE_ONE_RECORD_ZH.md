@@ -215,4 +215,13 @@ node scripts/build-sdk-preview-demo.mjs build-devtools/products-phase2/preview b
 
 三个静态部署档位本地均通过闭包和体积校验。双预压缩 56,166,448 B，仅 Brotli 47,673,519 B，无预压缩 38,173,170 B。143 项单测、类型、源码校验以及本地 Chromium/Firefox 测试通过。
 
+### 阶段二与主线同步更新（`ef56959` 及后续对齐）
+
+- **合并 `origin/WebEditorDev`（`ad811b8`）**：合并提交 `ef56959` 已合入 `sfx/timing.json` + `decodeSoundEffect` 跨浏览器 MP3 时序校正、移除外部 `standalone-preview` 依赖并内嵌 `examples/sdk-preview/`、EdgeOne 25 MiB 打包脚本与编辑器近期修复。
+- **CI、Pages 与脚本闭环对齐**：
+  - `.github/workflows/web.yml` 已在 `build-preview`、`ui-acceptance` 与 `build-alternate-pages` 接入 `npm run build:native:preview` 与 `--preview-runtime=build-devtools/preview-runtime`，确保产出的独立预览包、静态部署包、SDK demo 与 Pages `/preview/` 均使用纯预览 `preview-only` WASM。
+  - `scripts/build-pages.mjs` 在存在 `previewStatic` 时将 Pages 中 `examples/sdk-preview/` 指向 `../../preview/`，统一在线 SDK 接入站与轻量纯预览运行时。
+  - `scripts/fetch-runtime.mjs` 与 `native/artifacts.mjs` 已支持拉取并验证 `product: "preview"`、`nativeBuildProfile: "preview-only"` 运行时；`scripts/sync-products.mjs` 对 `--preview-runtime` 增加强校验并移除失效脚本 `test:analysis-worker`。
+  - `native/build.mjs` 对 `MIACODE_BUILD_DIR + --preview-only` 自动隔离至 `native-preview` 子目录；`package.json` 新增 `build:native:preview`；同步更新了 `README.md`、`products/preview/README.md` 与 `docs/PREVIEW_SDK_INTEGRATION_ZH.md`。
+
 完整 CI 的源码、构建、编辑器 UI、Chromium 编辑器功能及三端轻量播放器任务通过。Firefox 编辑器功能首轮在性能用例报告 `Target crashed`，单独复跑 [Job 145115899562](https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47350980984/job/145115899562) 在软件解码导出预览中再次报告同类崩溃，因此整轮 CI 仍为失败。改造前 `67cb1cc` 的 [Firefox 编辑器任务](https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47254849755/job/144782813621) 也曾在软件解码导出用例报告 `Target crashed`。本机 Firefox 单独运行软件解码导出预览已通过。

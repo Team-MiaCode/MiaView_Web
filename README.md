@@ -105,10 +105,11 @@ git clone --depth 1 https://github.com/emscripten-core/emsdk.git .deps/emsdk
 
 ```sh
 npm run build:native
+npm run build:native:preview
 npm run check:source
-npm run build:pages
-npm run sync:products -- --runtime
+npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime
 npm run build:preview-static
+npm run build:pages -- build-devtools/pages build-devtools/preview-static
 npm run build:sdk-preview-demo
 ```
 

@@ -41,10 +41,20 @@ for (const name of ["index.html", "app.mjs", "page.css", "preview-window.html"])
 mkdirSync(resolve(output, "examples"));
 copyFileSync(resolve(root, "examples/pages.html"), resolve(output, "examples/index.html"));
 copyFileSync(resolve(root, "examples/pages-demo.mjs"), resolve(output, "examples/pages-demo.mjs"));
+const hasPreviewRoute = Boolean(previewStatic) && existsSync(resolve(root, "products/preview/index.html"));
 if (existsSync(resolve(root, "examples/sdk-preview"))) {
   mkdirSync(resolve(output, "examples/sdk-preview"), { recursive: true });
-  for (const name of ["index.html", "app.mjs", "page.css"])
-    copyFileSync(resolve(root, "examples/sdk-preview", name), resolve(output, "examples/sdk-preview", name));
+  for (const name of ["index.html", "app.mjs", "page.css"]) {
+    const sourcePath = resolve(root, "examples/sdk-preview", name);
+    const targetPath = resolve(output, "examples/sdk-preview", name);
+    if (hasPreviewRoute && (name === "index.html" || name === "app.mjs")) {
+      const content = readFileSync(sourcePath, "utf8")
+        .replace(/(["'])\.\.\/\.\.\/(sdk|renderer|ui|services)\//g, "$1../../preview/$2/");
+      writeFileSync(targetPath, content);
+    } else {
+      copyFileSync(sourcePath, targetPath);
+    }
+  }
 }
 for (const name of ["react-preview.jsx", "chart-website-adapter.mjs"]) {
   if (existsSync(resolve(root, "examples", name)))

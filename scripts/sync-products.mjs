@@ -47,7 +47,7 @@ for (const product of ["editor", "preview"]) {
   } else {
     delete productPackage.exports["./editor"];
     const previewScripts = new Set(["build:pages", "dev", "test", "check", "check:repo", "check:source", "check:types", "build:native", "sync:artifacts", "sync:ui", "sync:fonts", "sync:labels", "source:init", "runtime:fetch", "sync:media",
-      "test:browser", "test:firework", "test:ui", "test:video-geometry", "test:pv-sync", "test:analysis-worker", "test:preview-lifecycle", "test:preview-resources", "test:preview-benchmark", "test:preview-parity"]);
+      "test:browser", "test:firework", "test:ui", "test:video-geometry", "test:pv-sync", "test:preview-lifecycle", "test:preview-resources", "test:preview-benchmark", "test:preview-parity"]);
     productPackage.scripts = Object.fromEntries(Object.entries(productPackage.scripts).filter(([name]) => previewScripts.has(name)));
   }
   productPackage.files = ["index.html", "app.mjs", "page.css", "preview-window.html", "sdk", "renderer", "ui", "services", "backend", "README.md"];
@@ -65,14 +65,26 @@ for (const product of ["editor", "preview"]) {
     if (runtime) {
       const renderer = join(destination, "renderer"), native = join(destination, "native");
       if (previewRuntime) {
-        for (const name of ["miacode-preview.wasm", "miacode-preview.wasm.br", "miacode-preview.wasm.gz",
+        if (!existsSync(previewRuntime))
+          throw new Error(`Missing --preview-runtime directory: ${previewRuntime}`);
+        const previewIdentityPath = join(previewRuntime, "build-identity.json");
+        if (!existsSync(previewIdentityPath))
+          throw new Error(`Missing --preview-runtime identity: ${previewIdentityPath}`);
+        const previewIdentity = JSON.parse(readFileSync(previewIdentityPath, "utf8"));
+        if (previewIdentity.nativeBuildProfile !== "preview-only")
+          throw new Error(`Expected preview-only --preview-runtime profile, got: ${previewIdentity.nativeBuildProfile}`);
+        const previewFiles = ["miacode-preview.wasm", "miacode-preview.wasm.br", "miacode-preview.wasm.gz",
           "miacode-preview.js", "miacode-preview.js.br", "miacode-preview.js.gz",
           "qtloader.js", "miacode-slides.rcc", "miacode-skins.rcc", "miacode-skins.rcc.br", "miacode-hud.rcc",
-          "theme.css", "LICENSE", "THIRD_PARTY_NOTICES.md", "build-identity.json"]) {
-          if (existsSync(join(previewRuntime, name))) copyFileSync(join(previewRuntime, name), join(renderer, name));
+          "theme.css", "LICENSE", "THIRD_PARTY_NOTICES.md", "build-identity.json"];
+        for (const name of previewFiles) {
+          const source = join(previewRuntime, name);
+          if (!existsSync(source)) throw new Error(`Missing --preview-runtime file: ${source}`);
+          copyFileSync(source, join(renderer, name));
         }
         const previewSfx = join(previewRuntime, "sfx");
-        if (existsSync(previewSfx)) cpSync(previewSfx, join(renderer, "sfx"), { recursive: true });
+        if (!existsSync(previewSfx)) throw new Error(`Missing --preview-runtime sfx directory: ${previewSfx}`);
+        cpSync(previewSfx, join(renderer, "sfx"), { recursive: true });
       }
       copyFileSync(join(root, "products/preview/player-features.mjs"), join(renderer, "player-features.mjs"));
       await bundlePreviewVideo(join(root, "renderer"), renderer);

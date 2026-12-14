@@ -10,7 +10,7 @@ import { sourcePin } from "../scripts/source-pin.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 // A native build supplies provenance; a JS-only sync must preserve and verify it.
-export function writeArtifacts(builtIdentity, { publicRoot = join(root, "renderer"), product = "editor", profile = "editor" } = {}) {
+export function writeArtifacts(builtIdentity, { publicRoot = join(root, "renderer"), product, profile = "editor" } = {}) {
   const toolchain = JSON.parse(readFileSync(join(here, "toolchain.json"), "utf8"));
   const identity = builtIdentity ?? JSON.parse(readFileSync(join(publicRoot, "build-identity.json"), "utf8"));
   const effectiveProfile = identity.nativeBuildProfile ?? profile;
@@ -27,12 +27,13 @@ export function writeArtifacts(builtIdentity, { publicRoot = join(root, "rendere
       identity.nativeInputsFingerprint !== nativeInputsFingerprint(identity.sourceRevision, toolchain, here, effectiveProfile))
       throw new Error("Native source or toolchain changed; run build:native before sync:artifacts");
   }
-  identity.product = product;
+  identity.product = product ?? identity.product ?? "editor";
   if (effectiveProfile !== "editor") identity.nativeBuildProfile = effectiveProfile;
   identity.version = rendererVersion(identity.sourceRevision, toolchain, here, publicRoot, effectiveProfile);
   writeFileSync(join(publicRoot, "build-identity.json"), JSON.stringify(identity, null, 2) + "\n");
   const binaries = ["miacode-preview.wasm", "miacode-preview.js"];
-  if (effectiveProfile !== "preview-only") binaries.push("miacode-analysis.js", "miacode-analysis.wasm");
+  if (identity.product !== "preview" && effectiveProfile !== "preview-only")
+    binaries.push("miacode-analysis.js", "miacode-analysis.wasm");
   for (const name of binaries) {
     const bytes = readFileSync(join(publicRoot, name));
     writeFileSync(join(publicRoot, `${name}.br`), brotliCompressSync(bytes, {
