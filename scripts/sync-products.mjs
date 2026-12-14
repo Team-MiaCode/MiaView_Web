@@ -8,6 +8,8 @@ import { bundlePreviewVideo, compressPreviewSounds, isEditorRuntimePath } from "
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const runtime = process.argv.includes("--runtime");
+const previewRuntimeArg = process.argv.find(arg => arg.startsWith("--preview-runtime="))?.slice(18);
+const previewRuntime = previewRuntimeArg ? resolve(root, previewRuntimeArg) : null;
 const output = resolve(root, process.argv.find(arg => arg.startsWith("--output="))?.slice(9) ?? "build-devtools/products");
 if (existsSync(output)) throw new Error(`Use an empty product output directory: ${output}`);
 const generated = new Set(["miacode-preview.js", "miacode-preview.wasm", "miacode-analysis.js", "miacode-analysis.wasm", "qtloader.js", "theme.css", "build-identity.json", "artifact-manifest.json", "LICENSE", "LICENSE_SCOPE.md", "THIRD_PARTY_NOTICES.md", "sfx", ...runtimeResourceFiles]);
@@ -62,12 +64,22 @@ for (const product of ["editor", "preview"]) {
     writeFileSync(join(destination, "tests/tsconfig.json"), JSON.stringify(typeConfig, null, 2) + "\n");
     if (runtime) {
       const renderer = join(destination, "renderer"), native = join(destination, "native");
+      if (previewRuntime) {
+        for (const name of ["miacode-preview.wasm", "miacode-preview.wasm.br", "miacode-preview.wasm.gz",
+          "miacode-preview.js", "miacode-preview.js.br", "miacode-preview.js.gz",
+          "qtloader.js", "miacode-slides.rcc", "miacode-skins.rcc", "miacode-skins.rcc.br", "miacode-hud.rcc",
+          "theme.css", "LICENSE", "THIRD_PARTY_NOTICES.md", "build-identity.json"]) {
+          if (existsSync(join(previewRuntime, name))) copyFileSync(join(previewRuntime, name), join(renderer, name));
+        }
+        const previewSfx = join(previewRuntime, "sfx");
+        if (existsSync(previewSfx)) cpSync(previewSfx, join(renderer, "sfx"), { recursive: true });
+      }
       copyFileSync(join(root, "products/preview/player-features.mjs"), join(renderer, "player-features.mjs"));
       await bundlePreviewVideo(join(root, "renderer"), renderer);
       await compressPreviewSounds(renderer);
       const identity = JSON.parse(readFileSync(join(renderer, "build-identity.json"), "utf8"));
       identity.product = "preview";
-      identity.version = rendererVersion(identity.sourceRevision, JSON.parse(readFileSync(join(native, "toolchain.json"), "utf8")), native, renderer);
+      identity.version = rendererVersion(identity.sourceRevision, JSON.parse(readFileSync(join(native, "toolchain.json"), "utf8")), native, renderer, identity.nativeBuildProfile ?? "editor");
       writeFileSync(join(renderer, "build-identity.json"), JSON.stringify(identity, null, 2) + "\n");
       writeRendererInventory(renderer);
     }

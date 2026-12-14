@@ -9,11 +9,11 @@ import { sourcePin } from "../scripts/source-pin.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
-const publicRoot = join(root, "renderer");
 // A native build supplies provenance; a JS-only sync must preserve and verify it.
-export function writeArtifacts(builtIdentity) {
+export function writeArtifacts(builtIdentity, { publicRoot = join(root, "renderer"), product = "editor", profile = "editor" } = {}) {
   const toolchain = JSON.parse(readFileSync(join(here, "toolchain.json"), "utf8"));
   const identity = builtIdentity ?? JSON.parse(readFileSync(join(publicRoot, "build-identity.json"), "utf8"));
+  const effectiveProfile = identity.nativeBuildProfile ?? profile;
   if (!builtIdentity) {
     const git = (...args) => {
       const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
@@ -24,13 +24,16 @@ export function writeArtifacts(builtIdentity) {
     const recorded = sourcePin(root).upstreamGitCommit;
     const dirty = git("-C", "vendor/MiaCode", "status", "--porcelain");
     if (revision !== identity.upstreamGitCommit || recorded !== revision || dirty || identity.upstreamDirty ||
-      identity.nativeInputsFingerprint !== nativeInputsFingerprint(identity.sourceRevision, toolchain, here))
+      identity.nativeInputsFingerprint !== nativeInputsFingerprint(identity.sourceRevision, toolchain, here, effectiveProfile))
       throw new Error("Native source or toolchain changed; run build:native before sync:artifacts");
   }
-  identity.product = "editor";
-  identity.version = rendererVersion(identity.sourceRevision, toolchain, here, publicRoot);
+  identity.product = product;
+  if (effectiveProfile !== "editor") identity.nativeBuildProfile = effectiveProfile;
+  identity.version = rendererVersion(identity.sourceRevision, toolchain, here, publicRoot, effectiveProfile);
   writeFileSync(join(publicRoot, "build-identity.json"), JSON.stringify(identity, null, 2) + "\n");
-  for (const name of ["miacode-preview.wasm", "miacode-preview.js", "miacode-analysis.js", "miacode-analysis.wasm"]) {
+  const binaries = ["miacode-preview.wasm", "miacode-preview.js"];
+  if (effectiveProfile !== "preview-only") binaries.push("miacode-analysis.js", "miacode-analysis.wasm");
+  for (const name of binaries) {
     const bytes = readFileSync(join(publicRoot, name));
     writeFileSync(join(publicRoot, `${name}.br`), brotliCompressSync(bytes, {
       params: { [constants.BROTLI_PARAM_QUALITY]: 9 },

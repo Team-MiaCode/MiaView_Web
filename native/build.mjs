@@ -12,12 +12,16 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const toolchain = JSON.parse(readFileSync(join(here, "toolchain.json")));
 const development = process.argv.includes("--development");
+const previewOnly = process.argv.includes("--preview-only");
+const profile = previewOnly ? "preview-only" : "editor";
 const source = resolve(process.env.MIACODE_SOURCE_DIR ?? join(root, "vendor/MiaCode"));
 const qtRoot = resolve(process.env.MIACODE_QT_ROOT ?? join(root, ".deps/qt", toolchain.qtVersion));
 const installedHost = join(qtRoot, process.platform === "win32" ? "msvc2022_64" : "gcc_64");
 const qtHost = resolve(process.env.MIACODE_QT_HOST_PATH ?? installedHost);
 const emsdk = resolve(process.env.MIACODE_EMSDK_ROOT ?? join(root, ".deps/emsdk"));
-const build = resolve(process.env.MIACODE_BUILD_DIR ?? join(root, "build-devtools"));
+const build = resolve(process.env.MIACODE_BUILD_DIR ?? join(root, previewOnly ? "build-devtools/native-preview" : "build-devtools"));
+const outputArg = process.argv.find(arg => arg.startsWith("--output="))?.slice(9);
+const publicRoot = resolve(root, outputArg ?? (previewOnly ? "build-devtools/preview-runtime" : "renderer"));
 const jobs = Number(process.env.MIACODE_BUILD_JOBS ?? 4);
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 4)
   throw new Error("MIACODE_BUILD_JOBS must be an integer from 1 to 4");
@@ -77,7 +81,8 @@ function run(command, args) {
 }
 const configure = ["-S", here, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
   `-DCMAKE_TOOLCHAIN_FILE=${qtRoot}/${toolchain.wasmArch}/lib/cmake/Qt6/qt.toolchain.cmake`,
-  `-DQT_HOST_PATH=${qtHost}`, `-DMIACODE_SOURCE_DIR=${source}`];
+  `-DQT_HOST_PATH=${qtHost}`, `-DMIACODE_SOURCE_DIR=${source}`,
+  `-DMIAVIEW_PREVIEW_ONLY=${previewOnly ? "ON" : "OFF"}`];
 let ninja = process.env.MIACODE_NINJA;
 if (!ninja && process.platform === "win32") {
   const cmake = capture("where.exe", ["cmake"]).trim().split(/\r?\n/)[0];
@@ -89,17 +94,20 @@ if (process.platform === "linux") run(join(qtHost, "bin/qsb"), ["--version"]);
 run("cmake", configure);
 run("cmake", ["--build", build, "--parallel", String(jobs)]);
 
-const publicRoot = join(root, "renderer");
 rmSync(join(publicRoot, "LICENSE_SCOPE.md"), { force: true });
 mkdirSync(join(publicRoot, "sfx"), { recursive: true });
 for (const name of ["answer.wav", "break_slide.wav", "break_tap.wav", "break.wav",
   "slide_break_slide.wav", "slide_break_start.wav", "slide.wav", "tap_ex.wav",
   "tap_perfect.wav", "touch_hanabi.wav", "touch_Hold_riser.wav", "touch.wav", "clock.wav"])
   copyFileSync(join(source, "assets/SFX", name), join(publicRoot, "sfx", name));
-copyFileSync(join(source, "src/intro/audio/track_start.wav"), join(publicRoot, "sfx/track_start.wav"));
-syncTheme(source, upstreamGitCommit);
+if (!previewOnly)
+  copyFileSync(join(source, "src/intro/audio/track_start.wav"), join(publicRoot, "sfx/track_start.wav"));
+syncTheme(source, upstreamGitCommit, publicRoot);
 copyFileSync(join(build, "miacode-preview.wasm"), join(publicRoot, "miacode-preview.wasm"));
-for (const name of ["miacode-analysis.js", "miacode-analysis.wasm", ...runtimeResourceFiles])
+const copiedFiles = previewOnly
+  ? runtimeResourceFiles.filter(name => name !== "miacode-export.rcc")
+  : ["miacode-analysis.js", "miacode-analysis.wasm", ...runtimeResourceFiles];
+for (const name of copiedFiles)
   copyFileSync(join(build, name), join(publicRoot, name));
 // Keep generated text reproducible across host line-ending conventions.
 for (const name of ["miacode-preview.js", "qtloader.js", "LICENSE", "THIRD_PARTY_NOTICES.md"]) {
@@ -114,9 +122,10 @@ for (const name of ["miacode-preview.js", "qtloader.js", "LICENSE", "THIRD_PARTY
 const identity = {
   upstream: "MiaCodeWebGL",
   sourceRevision, upstreamGitCommit, upstreamTree, upstreamDirty,
-  nativeInputsFingerprint: nativeInputsFingerprint(sourceRevision, toolchain, here),
+  nativeInputsFingerprint: nativeInputsFingerprint(sourceRevision, toolchain, here, profile),
   protocolVersion: 1, ...toolchain, width: 1920, height: 1080,
   supportedAspectRatios: ["16:9", "1:1"], maxRenderDimension: 4096, targetFps: 60,
+  ...(previewOnly ? { nativeBuildProfile: profile } : {}),
 };
-const completed = writeArtifacts(identity);
-console.log(`Built ${completed.version} from MiaCode ${upstreamGitCommit}${upstreamDirty ? " (development changes)" : ""}`);
+const completed = writeArtifacts(identity, { publicRoot, product: previewOnly ? "preview" : "editor", profile });
+console.log(`Built ${completed.version} (${profile}) from MiaCode ${upstreamGitCommit}${upstreamDirty ? " (development changes)" : ""}`);

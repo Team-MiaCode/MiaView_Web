@@ -325,8 +325,10 @@ export function createPlayerEngine(view) {
     return new DOMRect(position.x, position.y, WIDTH, HEIGHT);
   };
   let lastTouchPoint;
+  const hasNative = name => typeof module?.[`_${name}`] === "function";
+
   function touchPointer(event, phase) {
-    if (!ready || !appearance?.touchPadAuthoringShortcut || !appearance.touchPadAuthoringContext) return;
+    if (!ready || !hasNative("miacode_touch_pointer") || !appearance?.touchPadAuthoringShortcut || !appearance.touchPadAuthoringContext) return;
     const rect = actualScreenRect();
     const point = { phase, x: (event.clientX - rect.x) * WIDTH / rect.width,
       y: (event.clientY - rect.y) * HEIGHT / rect.height,
@@ -342,11 +344,11 @@ export function createPlayerEngine(view) {
     if (appearance?.touchPadAuthoringShortcut && appearance.touchPadAuthoringContext && event.ctrlKey) event.preventDefault();
   });
   document.addEventListener("keyup", event => {
-    if (event.key === "Control" && ready && lastTouchPoint)
+    if (event.key === "Control" && ready && lastTouchPoint && hasNative("miacode_touch_pointer"))
       call("miacode_touch_pointer", "string", ["string"], [JSON.stringify({ ...lastTouchPoint, phase: "leave", ctrl: false })]);
   });
   window.addEventListener("blur", () => {
-    if (ready && lastTouchPoint)
+    if (ready && lastTouchPoint && hasNative("miacode_touch_pointer"))
       call("miacode_touch_pointer", "string", ["string"], [JSON.stringify({ ...lastTouchPoint, phase: "leave", ctrl: false })]);
   });
 
@@ -585,7 +587,8 @@ export function createPlayerEngine(view) {
     updateTransport();
     if (module) {
       clearWaveform();
-      call("miacode_latency_samples", null, ["number", "number", "number"], [0, 0, 0]);
+      if (hasNative("miacode_latency_samples"))
+        call("miacode_latency_samples", null, ["number", "number", "number"], [0, 0, 0]);
       call("miacode_background", "number", ["number", "number"], [0, 0]);
     }
   }
@@ -638,14 +641,14 @@ export function createPlayerEngine(view) {
     }
   }
   function clearWaveform() {
-    if (!waveformTrack) return;
+    if (!waveformTrack || !hasNative("miacode_waveform_begin")) return;
     call("miacode_waveform_begin", null, ["number", "number"], [0, 0]);
     waveformTrack = null;
     waveformBytes = 0;
   }
   async function ensureWaveform() {
     const track = audio?.track;
-    if (!track || track === waveformTrack) return;
+    if (!track || track === waveformTrack || !hasNative("miacode_waveform_begin")) return;
     const channels = Array.from({ length: track.numberOfChannels }, (_, index) => track.getChannelData(index));
     const blockSize = Math.min(track.length, 16384);
     const scratchBytes = blockSize * Float32Array.BYTES_PER_ELEMENT;

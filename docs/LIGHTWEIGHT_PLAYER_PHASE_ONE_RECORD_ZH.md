@@ -67,10 +67,10 @@ npm run build:sdk-preview-demo -- build-devtools/products/preview build-devtools
 | --- | --- | --- |
 | 1 | 从现有 feature 工作树继续。分别保留 `products/preview`、`sdk-preview-demo` 和 `preview-static`，使用自带 `.br` 与 `.gz` 的静态主交付作为后续浏览器测试输入。 | **已完成收口复核**：纳入 `miacode-skins.rcc.br` 后，`preview-static`（`56,163,994` B / `53.56 MiB`）、`preview-static-br`（`47,671,065` B / `45.46 MiB`）、`preview-static-none`（`38,170,716` B / `36.40 MiB`）三档全部通过（上限 54 / 46 / 38 MiB）；`npm run check:products` 通过（editor `335`、preview `154`）。`build-identity.json` 为 `miaview-web-2-9d1d815f7c40`（`product: "preview"`、`upstreamGitCommit: dbfb93b1b9819c96d2fc368df087d43a86ad31b4`、`nativeInputsFingerprint: ad0938fc294af6b32fda36f9f5d268c6859e46d1200248d29b632b452ab91d67`），`artifact-manifest.json` 共 `58` 项，主 WASM `22,928,835` B（SHA-256 `d1fe03ca1ad4a59167fd0a05309a349a777de802bc1bab2ebc2dc7099683869f`）。详见 `build-devtools/preview-validation/artifact-inventory.json`。 |
 | 2 | 用同一台机器、浏览器版本、测试谱面和 `npm run test:pv-sync` 对照完整基线 `67cb1cc` 与当前 feature。在各自独立的浏览器上下文交替运行，各做三次，保留 0.25 倍速的逐帧结果。 | **已完成 3 轮全 8 倍速交替配对复测**（Chrome `158.0.8127.37`，平衡顺序 `baseline-r1 -> feature-r1 -> feature-r2 -> baseline-r2 -> baseline-r3 -> feature-r3`，双方共用同一 WASM SHA-256）。`0.25x` 与 `1.5x` 在基线和当前分支均呈同级偶发抖动，无稳定劣化，不改动生产代码；详见下文“全 8 倍速交替配对复测结果”及 `pv-sync-paired/all-rates-paired-summary.json`。 |
-| 3 | 用户恢复 WebKit 验收后，在支持 WebAudio 的 Linux 或 macOS 环境用同一份静态包和 SDK demo 执行 `MIACODE_BROWSER=webkit npm run test:preview-static`。若获授权启用远端流程，可使用 `.github/workflows/web.yml` 中 `lightweight-preview-acceptance` 的 WebKit 矩阵。 | **已通过推送新分支触发远端 CI 验证**（`origin/feature/lightweight-player-phase-one` 中的 `lightweight-preview-acceptance` WebKit 矩阵）。 |
+| 3 | 用户恢复 WebKit 验收后，在支持 WebAudio 的 Linux 或 macOS 环境用同一份静态包和 SDK demo 执行 `MIACODE_BROWSER=webkit npm run test:preview-static`。若获授权启用远端流程，可使用 `.github/workflows/web.yml` 中 `lightweight-preview-acceptance` 的 WebKit 矩阵。 | **已触发 CI Run `47264603632`**：`chromium`、`firefox` 矩阵通过，`webkit` 矩阵（Job `144815332642`）在步骤 11 失败；本地 Windows WebKit 26.5 仅完成 `/index.html` 与画布初始化（缺失 WebAudio）。详见文末“阶段一 CI 结果与阶段二开发验证记录”。 |
 | 4 | 如需继续降低冷加载流量，在现有双预压缩主交付上比较静态服务的 RCC 响应压缩策略。固定谱面、浏览器、缓存状态和统计终点，分别测 HUD 默认、关闭和开启。 | **已完成对照并正式收口合入**：`native/artifacts.mjs` 为 `miacode-skins.rcc` 生成 Brotli q9 侧车 `miacode-skins.rcc.br`，`dev/server.mjs` 支持 `.rcc` Brotli 响应，已重新构建全部三层产物并通过双端 `test:preview-static` 验收（两浏览器三种场景稳定节省 `1,357,121` B / `1.294 MiB`）。 |
 
-当前状态：阶段一缺陷修复（`preview-static-smoke.mjs` 假等待、`web.yml` `npm ci`、`miacode-skins.rcc.br` 收口）与本地全量验收已完成，准备提交推送至 `origin/feature/lightweight-player-phase-one` 触发 GitHub Actions。
+当前状态：阶段一已以提交 `aeb2314` 推送至 `origin/feature/lightweight-player-phase-one` 并完成 Run `47264603632`；阶段二（`MIAVIEW_PREVIEW_ONLY=ON`）已在当前工作树完成本地开发、双目标原生编译、打包与全量验证，尚未提交或接入 CI。
 
 ### 全 8 倍速交替配对复测结果（顺序 2 续做）
 
@@ -124,3 +124,95 @@ npm run build:sdk-preview-demo -- build-devtools/products/preview build-devtools
 另做了一组诊断采样，双方均覆盖 8 个倍速，沿用原阈值并在结束时汇总失败。1.5 倍速基线峰值为 16.67 ms，当前为 18.00 ms（1 帧超阈值）。基线和当前均在 1.75、2 倍速出现超限。1.5 倍速在当前分支多轮出现超限，但目前只有一轮同速基线数据，后续需要对照启动寻址后的帧到达和合成时序，才能定位原因。两份完整记录为 `baseline-all-rates/results.json` 与 `feature-all-rates/results.json`。
 
 另对主交付目录中的三个 RCC 原件在内存中试压缩。Brotli 质量 5 下，`miacode-skins.rcc` 从 3,847,546 降至 2,519,807 字节，其余两个 RCC 均略微增大。后续若测 HTTP 压缩，先只针对皮肤 RCC，记录实际响应编码与空缓存传输字节。这里的结果是离线编码体积，不是网络实测。
+
+## 阶段一 CI 结果与阶段二开发验证记录
+
+### 阶段一 CI（Run `47264603632`）与 WebKit 排查结果
+
+- 提交 `aeb2314f135e863ce65f33c3c40ad6d7c6e9ad72` 推送至 `origin/feature/lightweight-player-phase-one` 后触发 GitHub Actions Run `47264603632`（https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47264603632）：
+  - **通过（`success`）**：`source-checks`、`build-preview`、`ui-acceptance`、`functional-acceptance (chromium)`、`lightweight-preview-acceptance (chromium)`、`lightweight-preview-acceptance (firefox)`。
+  - **失败（`failure`）**：
+    - `lightweight-preview-acceptance (webkit)`（Job `144815332642`）在步骤 11（`Validate the static player and SDK demo`）退出码 1（步骤 12 已上传 artifact `lightweight-preview-webkit`）。
+    - `functional-acceptance (firefox)`（Job `144815332550`）在步骤 11（`Validate editor functions and creator workflow`）失败（步骤 10 `Validate browser audio clock` 通过）。
+- 本地安装 Playwright WebKit 26.5（`webkit-2336`）复现 `test:preview-static` 显示：Windows 版 Playwright WebKit 宿主环境 `AudioContext` 与 `OfflineAudioContext` 均为 `undefined`，`/index.html` 入口页与 Qt WebGL2 画布初始化通过，在 `exerciseSdk` 调用 `preview.load()` 时于 `renderer/player-engine.mjs:750` 抛出 `Error: 当前浏览器需要启用 WebAudio 才能播放谱面`。Linux CI 的两项失败已通过原始日志定位，见文末补充记录。
+
+### 阶段二实现范围（`MIAVIEW_PREVIEW_ONLY=ON`，当前工作树未提交）
+
+- **原生构建与宏隔离**：
+  - `native/CMakeLists.txt` 新增 `option(MIAVIEW_PREVIEW_ONLY ... OFF)`；开启后仅查找 `Qt6 Core Gui Quick Qml ShaderTools`（剥离 `QuickEffects` 与 `Svg`），跳过 `miaview_timeline`、`miaview_editor`、`miacode-analysis`、`web_export`（`miacode-export.rcc`）、`web_intro_shaders`、非预览桥接源码以及 `Qt6::Svg` / `Qt6::effectsplugin` / `Qt6::quickwindow` / `Qt6::QSvgPlugin`，仅链接 `miacode_preview_quick` 与 `miacode_preview_quickplugin` 并定义 `MIAVIEW_PREVIEW_ONLY=1`。
+  - `native/browser-host.cpp` 对非预览导出符号、全局对象（`exportScene`、`coverScene`、`editor`、`touchInput`、`latency`、`timeline`）及 `main()` 导出渲染器添加 `#if !defined(MIAVIEW_PREVIEW_ONLY)` 隔离，保留预览必需导出与 `miacode_register_resource`。
+  - `native/document-bridge.cpp` 对 `BookmarkCommentSyntax.h` 与 `bookmarksForDifficulty()` 加宏隔离（返回空），保留 `ChartWorkspace`、`miacode_load` 与 `selectDifficulty` 路径；`native/preferences-bridge.{h,cpp}` 对 `AppBackgroundSettings.h` 与 `webBackgroundSettings()` 加宏隔离，保留字体导入与 HUD 字体接口。
+- **JS 与打包/校验适配**：
+  - `renderer/player-engine.mjs` 为 `miacode_touch_pointer`、`miacode_latency_samples` 与 `miacode_waveform_begin` 增加 `hasNative(name)` 守卫。
+  - `scripts/sync-theme.mjs` 支持传入输出目录参数；`scripts/build-identity.mjs`、`native/artifacts.mjs`、`native/build.mjs`、`scripts/sync-products.mjs`、`scripts/verify.mjs` 与 `tests/product-closure.mjs` 新增 `profile = "preview-only"` 与 `--preview-runtime=<dir>`（默认编译目录 `build-devtools/native-preview`，输出目录 `build-devtools/preview-runtime`，身份版本 `miaview-web-2-e11227e24ff1`）。
+  - `tests/preview-static-smoke.mjs` 新增 `MIAVIEW_SDK_DEMO`、`MIAVIEW_VALIDATION_DIR` 环境变量支持及 `webkitOfflineAudioContext` 兼容。
+
+### 阶段二与阶段一体积及冷加载对比
+
+| 产物 / 指标 | 阶段一 | 阶段二 | 变化 |
+| --- | ---: | ---: | ---: |
+| `miacode-preview.wasm` | 22,928,835 B | 21,935,253 B | -993,582 B（-0.95 MiB） |
+| `miacode-preview.wasm.br` | 6,955,001 B | 6,582,238 B | -372,763 B（-0.36 MiB） |
+| `miacode-preview.wasm.gz` | 8,433,990 B | 8,005,459 B | -428,531 B（-0.41 MiB） |
+| `miacode-preview.js` | 250,483 B | 247,496 B | -2,987 B |
+| `preview-static` (`dual`) | 56,163,994 B (53.56 MiB) | 54,365,466 B (51.85 MiB) | -1,798,528 B（-1.72 MiB） |
+| `preview-static-br` (`br`) | 47,671,065 B (45.46 MiB) | 46,301,621 B (44.16 MiB) | -1,369,444 B（-1.31 MiB） |
+| `preview-static-none` (`none`) | 38,170,716 B (36.40 MiB) | 37,174,508 B (35.45 MiB) | -996,208 B（-0.95 MiB） |
+| `products/preview` | 65,685,575 B (62.64 MiB) | 63,891,916 B (60.93 MiB) | -1,793,659 B（-1.71 MiB） |
+| `sdk-preview-demo` | 56,171,565 B (53.57 MiB) | 54,373,037 B (51.85 MiB) | -1,798,528 B（-1.72 MiB） |
+| Chromium 冷加载 `default` HUD | 19,099,595 B | 18,726,760 B | -372,835 B（`br` + `identity`） |
+| Chromium 冷加载 `off` HUD | 15,410,005 B | 15,037,170 B | -372,835 B |
+| Chromium 冷加载 `on` HUD | 19,068,001 B | 18,695,166 B | -372,835 B |
+| Firefox 冷加载 `default` HUD | 19,121,744 B | 18,748,909 B | -372,835 B |
+| Firefox 冷加载 `off` HUD | 15,432,154 B | 15,059,319 B | -372,835 B |
+| Firefox 冷加载 `on` HUD | 19,090,150 B | 18,717,315 B | -372,835 B |
+
+### 阶段二本地验证结果
+
+- **完整编辑器兼容性**：在隔离宏改动后重新执行 `node native/build.mjs`（`MIAVIEW_PREVIEW_ONLY=OFF`，产出版本 `miaview-web-2-3d5d2f6b43f6`）并通过 `npm run check:source`。
+- **产品与静态闭包**：`npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime --output=build-devtools/products-phase2` 及 `MIACODE_PRODUCTS_ROOT=build-devtools/products-phase2 npm run check:products` 通过（`editor: 335`、`preview: 154`）；三档静态包均通过 `verifyPreviewStatic`（各 `105` 项引用校验通过）。
+- **仓库、单测与类型**：`npm run check:repo`、`npm test`（`141/141`）、`npm run check:types` 均通过。
+- **浏览器冷加载与音频校验**（报告位于 `build-devtools/preview-validation/phase2/{chromium,firefox}.json`）：Chromium 与 Firefox 的 `/index.html`、SDK demo、`default/off/on` HUD、`wasmEncoding: "br"`、`skinsEncoding: "br"`、PV 软件解码、难度切换与禁用编辑方法拒止全数通过；7 个 MP3 音效最大起音误差 ±1 ms、解码时长差 0 ms。
+- **桌面端逐帧视觉对照**：`MIAVIEW_STATIC_PARITY_ROOT=build-devtools/preview-static-phase2` 下运行 `npm run test:preview-parity`，全数 31 个用例（DX/SD 各流速模式、firework、`wide`/`free`、HUD 组合）通过；noteCount 与 6 项统计完全一致，全部用例 `staticToWeb` 通道误差均为 `0`，`staticToNative` 与 `webToNative` 完全相等。
+
+### 阶段二复现命令、未提交改动与遗留事项
+
+```sh
+node native/build.mjs --preview-only
+node native/build.mjs
+npm run check:source
+npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime --output=build-devtools/products-phase2
+MIACODE_PRODUCTS_ROOT=build-devtools/products-phase2 npm run check:products
+node scripts/build-preview-static.mjs build-devtools/products-phase2/preview build-devtools/preview-static-phase2 dual
+node scripts/build-preview-static.mjs build-devtools/products-phase2/preview build-devtools/preview-static-phase2-br br
+node scripts/build-preview-static.mjs build-devtools/products-phase2/preview build-devtools/preview-static-phase2-none none
+node scripts/build-sdk-preview-demo.mjs build-devtools/products-phase2/preview build-devtools/sdk-preview-demo-phase2 ../standalone-sdk-release
+```
+
+- **未提交改动（共 14 个文件）**：`native/CMakeLists.txt`、`native/browser-host.cpp`、`native/document-bridge.cpp`、`native/preferences-bridge.h`、`native/preferences-bridge.cpp`、`native/build.mjs`、`native/artifacts.mjs`、`renderer/player-engine.mjs`、`scripts/build-identity.mjs`、`scripts/sync-products.mjs`、`scripts/sync-theme.mjs`、`scripts/verify.mjs`、`tests/product-closure.mjs`、`tests/preview-static-smoke.mjs`。
+- **待确认遗留项**：
+  1. 在 GitHub 页面查看 Run `47264603632` 中 `lightweight-preview-acceptance (webkit)` 与 `functional-acceptance (firefox)` 的日志和 artifact，确认是否需要针对 Linux WebKitGTK 调整测试或运行时策略。
+  2. 确认是否提交阶段二改动并将 `--preview-only` 构建流程接入 `.github/workflows/web.yml`。
+
+## 阶段一 CI 失败补查
+
+- Linux WebKit 的 [Job 144815332642](https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47264603632/job/144815332642) 已完成入口与实际播放检查。旧用例在默认 HUD 首次采样时要求 WASM 响应为 `br`，实收 `gzip` 后中止，因此该次 CI 未测完三种 HUD、音效与 SDK demo。修订后的用例保留 Chromium 和 Firefox 的 Brotli 断言，并接受 WebKit 协商到 gzip 时，皮肤 RCC 使用可提供的 Brotli 或原始响应。
+- 服务端单测已通过，覆盖 WASM gzip 解码及皮肤 RCC 对 Brotli 客户端返回 `br`、对仅支持 gzip 的客户端回退到原件。三条路径解码正文均与原件一致。本地 Chromium 和 Firefox 以现有阶段一双预压缩目录复跑，静态入口、三种 HUD、七个音效与 SDK demo 全通过。`check:source` 与 141 项单测也通过。浏览器报告位于 `build-devtools/preview-validation/ci-followup/`。
+- Firefox 的 [Job 144815332550](https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47264603632/job/144815332550) 于 `performance-core-smoke.mjs:108` 读取页面时报告 `Target crashed`。同一用例在本机 Firefox 单独复跑通过，Linux CI 结果仍需复核。
+- 待用支持 WebAudio 的 WebKit 完整复跑修改后的用例。本次仅修改验收测试和交接记录，保留现有阶段二工作树差异。
+
+## 阶段一远端三端验收
+
+阶段一 feature 分支先后推送 `8ba4955` 与 `fad42a6`。第一次运行发现两个实际问题。WebKit 解码 MP3 后保留首尾填充，七个音效起音晚 23–25 ms。Chromium 与 Firefox 在解包后的版本化皮肤 RCC 上收到原件。第二次提交按原 WAV 的采样率、帧数和编码引入的前导样本裁齐解码结果，并在构建标识匹配时允许使用通过打包验证的压缩侧车。
+
+[GitHub Actions Run 47350980984](https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47350980984) 的轻量矩阵三端全部通过。报告存于 `build-devtools/preview-validation/ci-47350980984/`。
+
+| 浏览器 | 默认 HUD | 关 HUD | 开 HUD | WASM / 皮肤 RCC 编码 | 最大起音 / 时长偏差 |
+| --- | ---: | ---: | ---: | --- | --- |
+| Chromium | 19,101,247 B | 15,411,704 B | 19,069,700 B | `br` / `br` | 1 ms / 0 ms |
+| Firefox | 19,122,915 B | 15,433,372 B | 19,091,368 B | `br` / `br` | 1 ms / 0 ms |
+| WebKit | 21,946,520 B | 18,256,977 B | 21,914,973 B | `gzip` / `identity` | 1 ms / 0.021 ms |
+
+三个静态部署档位本地均通过闭包和体积校验。双预压缩 56,166,448 B，仅 Brotli 47,673,519 B，无预压缩 38,173,170 B。143 项单测、类型、源码校验以及本地 Chromium/Firefox 测试通过。
+
+完整 CI 的源码、构建、编辑器 UI、Chromium 编辑器功能及三端轻量播放器任务通过。Firefox 编辑器功能首轮在性能用例报告 `Target crashed`，单独复跑 [Job 145115899562](https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47350980984/job/145115899562) 在软件解码导出预览中再次报告同类崩溃，因此整轮 CI 仍为失败。改造前 `67cb1cc` 的 [Firefox 编辑器任务](https://github.com/Team-MiaCode/MiaView_Web/actions/runs/47254849755/job/144782813621) 也曾在软件解码导出用例报告 `Target crashed`。本机 Firefox 单独运行软件解码导出预览已通过。

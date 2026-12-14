@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
+option(MIAVIEW_PREVIEW_ONLY "Build preview-only WebAssembly renderer without editor/export/analysis targets" OFF)
+
 set(MIACODE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/MiaCode"
     CACHE PATH "MiaCode source checkout (local override for development)")
 if(NOT EXISTS "${MIACODE_SOURCE_DIR}/cmake/MiaCodePreviewBuild.cmake")
@@ -12,7 +14,11 @@ if(NOT EXISTS "${MIACODE_SOURCE_DIR}/cmake/MiaCodePreviewBuild.cmake")
 endif()
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/toolchain.json" toolchain)
 string(JSON qt_version GET "${toolchain}" qtVersion)
-find_package(Qt6 ${qt_version} EXACT REQUIRED COMPONENTS Core Gui Quick QuickEffects Qml ShaderTools Svg)
+if(MIAVIEW_PREVIEW_ONLY)
+    find_package(Qt6 ${qt_version} EXACT REQUIRED COMPONENTS Core Gui Quick Qml ShaderTools)
+else()
+    find_package(Qt6 ${qt_version} EXACT REQUIRED COMPONENTS Core Gui Quick QuickEffects Qml ShaderTools Svg)
+endif()
 
 set(MIACODE_BUILD_APP OFF CACHE BOOL "MiaView consumes preview libraries only" FORCE)
 set(MIACODE_PREVIEW_MULTIMEDIA OFF CACHE BOOL "HTMLVideo supplies Web media" FORCE)
@@ -128,87 +134,105 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web-hud-state.cpp"
 set_property(SOURCE "${upstream_hud}" TARGET_DIRECTORY miacode_scene PROPERTY HEADER_FILE_ONLY ON)
 target_sources(miacode_scene PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/web-hud-state.cpp")
 
-add_library(miaview_timeline STATIC
-    "${MIACODE_SOURCE_DIR}/src/timeline/TimelineNoteAssets.cpp"
-    "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModel.cpp"
-    "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModelIndexing.cpp"
-    "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModelParser.cpp"
-    "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModelSnapshot.cpp"
-    "${MIACODE_SOURCE_DIR}/src/timeline/TimelineSceneState.cpp"
-    "${MIACODE_SOURCE_DIR}/src/timeline/TimelineSceneStateBuilder.cpp"
-    "${MIACODE_SOURCE_DIR}/src/audio/WaveformCache.cpp")
-target_link_libraries(miaview_timeline PUBLIC miacode_analysis miacode_base Qt6::Gui)
-add_library(miaview_editor STATIC
-    "${MIACODE_SOURCE_DIR}/src/editor/SimaiTextEditPolicy.cpp"
-    "${MIACODE_SOURCE_DIR}/src/editor/SimaiCompletionCatalog.cpp"
-    "${MIACODE_SOURCE_DIR}/src/editor/TouchPadAuthoringEdit.cpp"
-    "${MIACODE_SOURCE_DIR}/src/editor/BookmarkCommentSyntax.cpp"
-    "${MIACODE_SOURCE_DIR}/src/app/ui/editor/EditorController.cpp"
-    "${MIACODE_SOURCE_DIR}/src/app/ui/editor/EditorController.h")
-target_link_libraries(miaview_editor PUBLIC miacode_chart Qt6::Core)
+if(NOT MIAVIEW_PREVIEW_ONLY)
+    add_library(miaview_timeline STATIC
+        "${MIACODE_SOURCE_DIR}/src/timeline/TimelineNoteAssets.cpp"
+        "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModel.cpp"
+        "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModelIndexing.cpp"
+        "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModelParser.cpp"
+        "${MIACODE_SOURCE_DIR}/src/timeline/TimelineQuickModelSnapshot.cpp"
+        "${MIACODE_SOURCE_DIR}/src/timeline/TimelineSceneState.cpp"
+        "${MIACODE_SOURCE_DIR}/src/timeline/TimelineSceneStateBuilder.cpp"
+        "${MIACODE_SOURCE_DIR}/src/audio/WaveformCache.cpp")
+    target_link_libraries(miaview_timeline PUBLIC miacode_analysis miacode_base Qt6::Gui)
+    add_library(miaview_editor STATIC
+        "${MIACODE_SOURCE_DIR}/src/editor/SimaiTextEditPolicy.cpp"
+        "${MIACODE_SOURCE_DIR}/src/editor/SimaiCompletionCatalog.cpp"
+        "${MIACODE_SOURCE_DIR}/src/editor/TouchPadAuthoringEdit.cpp"
+        "${MIACODE_SOURCE_DIR}/src/editor/BookmarkCommentSyntax.cpp"
+        "${MIACODE_SOURCE_DIR}/src/app/ui/editor/EditorController.cpp"
+        "${MIACODE_SOURCE_DIR}/src/app/ui/editor/EditorController.h")
+    target_link_libraries(miaview_editor PUBLIC miacode_chart Qt6::Core)
+endif()
 
 configure_file(browser-assets.qrc.in browser-assets.qrc @ONLY)
 qt_add_binary_resources(web_skins "${CMAKE_CURRENT_BINARY_DIR}/browser-assets.qrc"
     DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/miacode-skins.rcc")
-qt_add_executable(miacode-preview browser-host.cpp runtime-resources.cpp cover-scene.cpp cover-scene.h timeline-bridge.cpp timeline-bridge.h document-bridge.cpp document-bridge.h
-    editor-bridge.cpp editor-bridge.h
-    touch-bridge.cpp touch-bridge.h
-    latency-bridge.cpp latency-bridge.h
+set(miacode_preview_sources
+    browser-host.cpp runtime-resources.cpp document-bridge.cpp document-bridge.h
     preferences-bridge.cpp preferences-bridge.h
     appearance-bridge.cpp appearance-bridge.h
-    export-bridge.cpp export-bridge.h
-    "${MIACODE_SOURCE_DIR}/src/export/video_export/VideoExportAudioRenderPlan.cpp"
-    "${MIACODE_SOURCE_DIR}/src/export/video_export/FontLibrary.cpp"
-    "${MIACODE_SOURCE_DIR}/src/app/ui/preferences/AppBackgroundSettings.cpp"
-    "${MIACODE_SOURCE_DIR}/src/app/runtime/latency/LatencyAnalysis.cpp"
-    "${MIACODE_SOURCE_DIR}/src/app/runtime/latency/LatencyTestChartBuilder.cpp"
     "${MIACODE_SOURCE_DIR}/src/audio/PreviewAudioSettings.cpp"
-    "${MIACODE_SOURCE_DIR}/src/app/services/Id3TagReader.cpp"
-    "${MIACODE_SOURCE_DIR}/src/common/InputShortcutGesture.cpp"
     "${MIACODE_SOURCE_DIR}/src/app/services/ChartWorkspace.cpp"
-    "${MIACODE_SOURCE_DIR}/src/app/services/ChartWorkspace.h"
-    "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverFramePlaybackController.cpp"
-    "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverFramePlaybackController.h"
-    "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverLayoutModel.cpp"
-    "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverCompositionState.cpp"
-    "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverCompositeRenderer.cpp"
-    "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverLayoutModel.h")
+    "${MIACODE_SOURCE_DIR}/src/app/services/ChartWorkspace.h")
+if(NOT MIAVIEW_PREVIEW_ONLY)
+    list(APPEND miacode_preview_sources
+        cover-scene.cpp cover-scene.h timeline-bridge.cpp timeline-bridge.h
+        editor-bridge.cpp editor-bridge.h
+        touch-bridge.cpp touch-bridge.h
+        latency-bridge.cpp latency-bridge.h
+        export-bridge.cpp export-bridge.h
+        "${MIACODE_SOURCE_DIR}/src/export/video_export/VideoExportAudioRenderPlan.cpp"
+        "${MIACODE_SOURCE_DIR}/src/export/video_export/FontLibrary.cpp"
+        "${MIACODE_SOURCE_DIR}/src/app/ui/preferences/AppBackgroundSettings.cpp"
+        "${MIACODE_SOURCE_DIR}/src/app/runtime/latency/LatencyAnalysis.cpp"
+        "${MIACODE_SOURCE_DIR}/src/app/runtime/latency/LatencyTestChartBuilder.cpp"
+        "${MIACODE_SOURCE_DIR}/src/app/services/Id3TagReader.cpp"
+        "${MIACODE_SOURCE_DIR}/src/common/InputShortcutGesture.cpp"
+        "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverFramePlaybackController.cpp"
+        "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverFramePlaybackController.h"
+        "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverLayoutModel.cpp"
+        "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverCompositionState.cpp"
+        "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverCompositeRenderer.cpp"
+        "${MIACODE_SOURCE_DIR}/src/export/cover_export/CoverLayoutModel.h")
+endif()
+qt_add_executable(miacode-preview ${miacode_preview_sources})
 qt_add_resources(miacode-preview "web_outline"
     PREFIX "/assets/background" BASE "${MIACODE_SOURCE_DIR}/assets/background"
     FILES "${MIACODE_SOURCE_DIR}/assets/background/outline_line.png")
-# QML in the export pack is outside the executable's import scan.
-target_link_libraries(miacode-preview PRIVATE miacode_preview_quick miacode_preview_quickplugin
-    miaview_timeline miaview_editor Qt6::Svg Qt6::effectsplugin Qt6::quickwindow)
-qt_add_executable(miacode-analysis analysis-host.cpp runtime-resources.cpp)
-target_link_libraries(miacode-analysis PRIVATE miacode_analysis Qt6::Core)
-set_target_properties(miacode-analysis PROPERTIES
-    QT_WASM_EXPORT_NAME "createAnalysisModule"
-    QT_WASM_EXTRA_EXPORTED_METHODS "ccall,UTF8ToString,HEAPU8"
-    QT_WASM_INITIAL_MEMORY "32MB"
-    QT_WASM_MAXIMUM_MEMORY "1073741824")
-target_link_options(miacode-analysis PRIVATE
-    "-sEXPORT_ES6=1" "-sENVIRONMENT=worker" "-sALLOW_MEMORY_GROWTH=1"
-    "-sEXPORTED_FUNCTIONS=_main,_malloc,_free")
-file(GLOB_RECURSE intro_assets RELATIVE "${MIACODE_SOURCE_DIR}/src/intro" CONFIGURE_DEPENDS
-    "${MIACODE_SOURCE_DIR}/src/intro/qml/*"
-    "${MIACODE_SOURCE_DIR}/src/intro/assets/*"
-    "${MIACODE_SOURCE_DIR}/src/intro/templates/*")
-set(export_qrc "<RCC><qresource prefix=\"/intro\">\n")
-foreach(asset IN LISTS intro_assets)
-    string(APPEND export_qrc "  <file alias=\"${asset}\">${MIACODE_SOURCE_DIR}/src/intro/${asset}</file>\n")
-endforeach()
-string(APPEND export_qrc "</qresource><qresource prefix=\"/icons\">\n"
-    "  <file alias=\"app-original.png\">${MIACODE_SOURCE_DIR}/resources/icons/app-original.png</file>\n"
-    "</qresource></RCC>\n")
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web-export.qrc" CONTENT "${export_qrc}" @ONLY)
-qt_add_binary_resources(web_export "${CMAKE_CURRENT_BINARY_DIR}/web-export.qrc"
-    DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/miacode-export.rcc" OPTIONS --compress 9 --threshold 0)
-qt_add_shaders(miacode-preview "web_intro_shaders"
-    PREFIX "/" BASE "${MIACODE_SOURCE_DIR}"
-    FILES "${MIACODE_SOURCE_DIR}/src/intro/shaders/bg_texture.frag")
+if(MIAVIEW_PREVIEW_ONLY)
+    target_compile_definitions(miacode-preview PRIVATE MIAVIEW_PREVIEW_ONLY=1)
+    target_link_libraries(miacode-preview PRIVATE miacode_preview_quick miacode_preview_quickplugin)
+else()
+    # QML in the export pack is outside the executable's import scan.
+    target_link_libraries(miacode-preview PRIVATE miacode_preview_quick miacode_preview_quickplugin
+        miaview_timeline miaview_editor Qt6::Svg Qt6::effectsplugin Qt6::quickwindow)
+    qt_add_executable(miacode-analysis analysis-host.cpp runtime-resources.cpp)
+    target_link_libraries(miacode-analysis PRIVATE miacode_analysis Qt6::Core)
+    set_target_properties(miacode-analysis PROPERTIES
+        QT_WASM_EXPORT_NAME "createAnalysisModule"
+        QT_WASM_EXTRA_EXPORTED_METHODS "ccall,UTF8ToString,HEAPU8"
+        QT_WASM_INITIAL_MEMORY "32MB"
+        QT_WASM_MAXIMUM_MEMORY "1073741824")
+    target_link_options(miacode-analysis PRIVATE
+        "-sEXPORT_ES6=1" "-sENVIRONMENT=worker" "-sALLOW_MEMORY_GROWTH=1"
+        "-sEXPORTED_FUNCTIONS=_main,_malloc,_free")
+    file(GLOB_RECURSE intro_assets RELATIVE "${MIACODE_SOURCE_DIR}/src/intro" CONFIGURE_DEPENDS
+        "${MIACODE_SOURCE_DIR}/src/intro/qml/*"
+        "${MIACODE_SOURCE_DIR}/src/intro/assets/*"
+        "${MIACODE_SOURCE_DIR}/src/intro/templates/*")
+    set(export_qrc "<RCC><qresource prefix=\"/intro\">\n")
+    foreach(asset IN LISTS intro_assets)
+        string(APPEND export_qrc "  <file alias=\"${asset}\">${MIACODE_SOURCE_DIR}/src/intro/${asset}</file>\n")
+    endforeach()
+    string(APPEND export_qrc "</qresource><qresource prefix=\"/icons\">\n"
+        "  <file alias=\"app-original.png\">${MIACODE_SOURCE_DIR}/resources/icons/app-original.png</file>\n"
+        "</qresource></RCC>\n")
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/web-export.qrc" CONTENT "${export_qrc}" @ONLY)
+    qt_add_binary_resources(web_export "${CMAKE_CURRENT_BINARY_DIR}/web-export.qrc"
+        DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/miacode-export.rcc" OPTIONS --compress 9 --threshold 0)
+    qt_add_shaders(miacode-preview "web_intro_shaders"
+        PREFIX "/" BASE "${MIACODE_SOURCE_DIR}"
+        FILES "${MIACODE_SOURCE_DIR}/src/intro/shaders/bg_texture.frag")
+endif()
 qt_import_qml_plugins(miacode-preview)
-qt_import_plugins(miacode-preview INCLUDE_BY_TYPE imageformats
-    Qt6::QGifPlugin Qt6::QJpegPlugin Qt6::QICOPlugin Qt6::QSvgPlugin Qt6::QWebpPlugin)
+if(MIAVIEW_PREVIEW_ONLY)
+    qt_import_plugins(miacode-preview INCLUDE_BY_TYPE imageformats
+        Qt6::QGifPlugin Qt6::QJpegPlugin Qt6::QICOPlugin Qt6::QWebpPlugin)
+else()
+    qt_import_plugins(miacode-preview INCLUDE_BY_TYPE imageformats
+        Qt6::QGifPlugin Qt6::QJpegPlugin Qt6::QICOPlugin Qt6::QSvgPlugin Qt6::QWebpPlugin)
+endif()
 
 if(EMSCRIPTEN)
     set_target_properties(miacode-preview PROPERTIES
