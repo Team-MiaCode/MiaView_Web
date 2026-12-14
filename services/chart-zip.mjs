@@ -12,6 +12,28 @@ export function sanitizedZipStem(title) {
   return stem || "chart";
 }
 
+function isBackupPath(path) {
+  const dot = path.lastIndexOf(".");
+  const stem = dot > path.lastIndexOf("/") ? path.slice(0, dot) : path;
+  return /_bak(?:_\d+)?$/i.test(stem);
+}
+
+function uniqueArchivePath(filename, hasPath) {
+  if (!hasPath(filename)) return filename;
+  const candidate = `assets/${filename}`;
+  if (!hasPath(candidate)) return candidate;
+  const dot = filename.lastIndexOf(".");
+  const stem = dot > 0 ? filename.slice(0, dot) : filename;
+  const suffix = dot > 0 ? filename.slice(dot) : "";
+  let index = 2;
+  while (hasPath(`assets/${stem}_${index}${suffix}`)) index++;
+  return `assets/${stem}_${index}${suffix}`;
+}
+
+function rewriteVideoField(sourceText, value) {
+  return sourceText.replace(/(^|\uFEFF|\r?\n)&video=[^\r\n]*/gi, (_, prefix) => `${prefix}&video=${value}`);
+}
+
 export async function chartZipFiles(project, sourceText, videoFieldValue = "", signal) {
   if (!sourceText) throw new Error("谱面为空");
   const directory = chartDirectory(project.filePath), files = new Map(project.files);
@@ -40,17 +62,38 @@ export async function chartZipFiles(project, sourceText, videoFieldValue = "", s
   }
   const siblings = new Map([...files].filter(([path, file]) => file && chartDirectory(path) === directory)
     .map(([path, file]) => [path.slice(directory.length).toLowerCase(), { path, file }]));
-  const archive = new Map([["maidata.txt", new File([sourceText], "maidata.txt", { type: "text/plain;charset=utf-8" })]]);
+  const archive = new Map([["maidata.txt", null]]);
+  const usedPaths = new Set(["maidata.txt"]);
+  const hasArchivePath = path => usedPaths.has(path.toLowerCase());
+  const addEntry = (path, file) => {
+    archive.set(path, file);
+    usedPaths.add(path.toLowerCase());
+  };
   const append = entry => {
-    if (entry && !/_bak$/i.test(entry.path.slice(0, entry.path.lastIndexOf(".")))) archive.set(entry.path.split("/").at(-1), entry.file);
+    if (!entry || isBackupPath(entry.path)) return;
+    const target = entry.path.split("/").at(-1);
+    if (!hasArchivePath(target)) addEntry(target, entry.file);
   };
   const candidate = kind => resourceNames[kind].map(name => siblings.get(name)).find(Boolean);
   append(candidate("audio"));
   append(candidate("cover"));
+  let exportedSource = sourceText;
   const override = resolveChartResource(files, project.filePath, videoFieldValue);
   const overrideEntry = override && [...files].find(([, file]) => file === override);
   const supportedOverride = overrideEntry && /\.(mp4|webm|jpg|jpeg|png|webp)$/i.test(overrideEntry[0]);
-  const video = supportedOverride ? { path: overrideEntry[0], file: override } : candidate("video");
-  if (video && chartDirectory(video.path) === directory && /\.(mp4|webm)$/i.test(video.path)) append(video);
+  if (supportedOverride) {
+    const [overridePath] = overrideEntry;
+    if (overridePath.startsWith(directory)) {
+      const relativePath = overridePath.slice(directory.length);
+      if (!hasArchivePath(relativePath)) addEntry(relativePath, override);
+    } else {
+      const targetPath = uniqueArchivePath(overridePath.split("/").at(-1), hasArchivePath);
+      addEntry(targetPath, override);
+      exportedSource = rewriteVideoField(exportedSource, targetPath);
+    }
+  } else {
+    append(candidate("video"));
+  }
+  archive.set("maidata.txt", new File([exportedSource], "maidata.txt", { type: "text/plain;charset=utf-8" }));
   return archive;
 }

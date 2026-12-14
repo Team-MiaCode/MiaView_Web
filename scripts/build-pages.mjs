@@ -2,6 +2,7 @@ import { cpSync, copyFileSync, mkdirSync, writeFileSync, readFileSync, existsSyn
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { verifyPreviewStatic } from "./verify-preview-static.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const checked = spawnSync(process.execPath, [resolve(root, "scripts/verify.mjs")], {
@@ -10,7 +11,9 @@ const checked = spawnSync(process.execPath, [resolve(root, "scripts/verify.mjs")
 if (checked.error || checked.status !== 0)
   throw new Error(checked.error?.message ?? checked.stderr ?? "Build and verify the renderer before packaging Pages");
 const output = resolve(root, process.argv[2] ?? "build-devtools/pages");
+const previewStatic = process.argv[3] && resolve(root, process.argv[3]);
 if (existsSync(output)) throw new Error(`Use an empty Pages output directory: ${output}`);
+if (previewStatic) verifyPreviewStatic(previewStatic, "dual");
 mkdirSync(output, { recursive: true });
 const wasmFiles = new Map();
 function copyRenderer(source, target) {
@@ -38,6 +41,15 @@ for (const name of ["index.html", "app.mjs", "page.css", "preview-window.html"])
 mkdirSync(resolve(output, "examples"));
 copyFileSync(resolve(root, "examples/pages.html"), resolve(output, "examples/index.html"));
 copyFileSync(resolve(root, "examples/pages-demo.mjs"), resolve(output, "examples/pages-demo.mjs"));
+if (existsSync(resolve(root, "examples/sdk-preview"))) {
+  mkdirSync(resolve(output, "examples/sdk-preview"), { recursive: true });
+  for (const name of ["index.html", "app.mjs", "page.css"])
+    copyFileSync(resolve(root, "examples/sdk-preview", name), resolve(output, "examples/sdk-preview", name));
+}
+for (const name of ["react-preview.jsx", "chart-website-adapter.mjs"]) {
+  if (existsSync(resolve(root, "examples", name)))
+    copyFileSync(resolve(root, "examples", name), resolve(output, "examples", name));
+}
 if (existsSync(resolve(root, "examples/editor.html"))) {
   copyFileSync(resolve(root, "examples/editor.html"), resolve(output, "examples/editor.html"));
   copyFileSync(resolve(root, "examples/editor-demo.mjs"), resolve(output, "examples/editor-demo.mjs"));
@@ -52,7 +64,8 @@ if (existsSync(resolve(root, "products/preview/index.html"))) {
   copyEntry("index.html", "editor/index.html", html => html.replace("<head>", '<head>\n    <base href="../">'));
   const shared = source => source.replace(/(^|["'])\.?\/(sdk|ui|services)\//g, "$1../$2/")
     .replace(/(["'])(sdk|ui|services)\//g, "$1../$2/");
-  for (const name of ["index.html", "app.mjs", "page.css"])
+  if (previewStatic) cpSync(previewStatic, resolve(output, "preview"), { recursive: true });
+  else for (const name of ["index.html", "app.mjs", "page.css"])
     copyEntry(`products/preview/${name}`, `preview/${name}`, shared);
   for (const product of ["editor", "preview"]) {
     copyEntry("examples/pages.html", `${product}/examples/index.html`, html =>

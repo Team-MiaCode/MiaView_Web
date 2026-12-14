@@ -47,3 +47,38 @@ test("Chart metadata selects uploaded video or image before default PV names", (
   assert.deepEqual(resolveChartMedia(files, "Song/maidata.txt", "assets/frame.png"), { video: undefined, cover: image });
   assert.deepEqual(resolveChartMedia(files, "Song/maidata.txt", "../outside.webm"), {});
 });
+
+test("Stage resource preserves cross-directory shared assets and nested sibling charts", async () => {
+  const sharedVideo = resourceFile(new File(["shared-video"], "clip.webm"), "Collection/common/clip.webm");
+  const sharedPoster = resourceFile(new File(["shared-poster"], "poster.jpg"), "Collection/common/poster.jpg");
+  const localFallback = resourceFile(new File(["fallback"], "bg.webm"), "Collection/A/bg.webm");
+  const nestedSibling = resourceFile(new File(["sub-video"], "sub.webm"), "Collection/A/Sub/sub.webm");
+  const files = new Map([
+    ["Collection/common/clip.webm", sharedVideo],
+    ["Collection/common/poster.jpg", sharedPoster],
+    ["Collection/A/bg.webm", localFallback],
+    ["Collection/A/Sub/maidata.txt", resourceFile(new File(["&inote_5=1,E"], "maidata.txt"), "Collection/A/Sub/maidata.txt")],
+    ["Collection/A/Sub/sub.webm", nestedSibling],
+  ]);
+
+  const removed = stageResource(files, "Collection/A/maidata.txt", "video", null, "Collection/common/clip.webm");
+  assert.equal(removed.files.get("Collection/common/clip.webm"), sharedVideo);
+  assert.equal(removed.writes.has("Collection/common/clip.webm"), false);
+  assert.equal(removed.files.has("Collection/A/bg.webm"), false);
+  assert.equal(removed.writes.get("Collection/A/bg.webm"), null);
+  assert.ok(removed.files.has("Collection/A/bg_bak.webm"));
+
+  const replaced = stageResource(files, "Collection/A/maidata.txt", "video", new File(["replacement"], "new.mp4"), "Collection/common/clip.webm");
+  assert.equal(replaced.path, "Collection/A/pv.mp4");
+  assert.equal(replaced.files.get("Collection/common/clip.webm"), sharedVideo);
+  assert.equal(replaced.writes.has("Collection/common/clip.webm"), false);
+  assert.deepEqual(resolveChartMedia(replaced.files, "Collection/B/maidata.txt", "../common/clip.webm"), { video: sharedVideo });
+
+  const coverReplaced = stageResource(files, "Collection/A/maidata.txt", "cover", new File(["cover"], "cover.png"), "Collection/common/poster.jpg");
+  assert.equal(coverReplaced.files.get("Collection/common/poster.jpg"), sharedPoster);
+  assert.equal(coverReplaced.writes.has("Collection/common/poster.jpg"), false);
+
+  const nestedPreserved = stageResource(files, "Collection/A/maidata.txt", "video", null, "Collection/A/Sub/sub.webm");
+  assert.equal(nestedPreserved.files.get("Collection/A/Sub/sub.webm"), nestedSibling);
+  assert.equal(nestedPreserved.writes.has("Collection/A/Sub/sub.webm"), false);
+});

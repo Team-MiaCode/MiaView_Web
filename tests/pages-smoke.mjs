@@ -10,13 +10,14 @@ const { chromium } = await import(process.env.MIACODE_PLAYWRIGHT_MODULE
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 mkdirSync(join(root, "build-devtools"), { recursive: true });
 const output = mkdtempSync(join(root, "build-devtools", "pages-test-"));
-const build = spawnSync(process.execPath, ["scripts/build-pages.mjs", join(output, "site")],
+const previewStatic = process.env.MIACODE_PAGES_PREVIEW_STATIC;
+const build = spawnSync(process.execPath, ["scripts/build-pages.mjs", join(output, "site"), ...(previewStatic ? [previewStatic] : [])],
   { cwd: root, encoding: "utf8" });
 assert.equal(build.status, 0, build.stderr);
 const siteRoot = join(output, "site");
 const prefix = process.env.MIACODE_PAGES_PREFIX || "/MiaView_Web/";
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
-  ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json", ".wav": "audio/wav", ".svg": "image/svg+xml" };
+  ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".svg": "image/svg+xml" };
 const server = createServer((request, response) => {
   // Deliberately omit dev upload/log routes: this must run on static hosting.
   if (!["GET", "HEAD"].includes(request.method)) { response.writeHead(405).end(); return; }
@@ -103,7 +104,13 @@ try {
   if (existsSync(join(siteRoot, "editor/index.html"))) {
     for (const product of ["editor", "preview"])
       for (const directory of ["sdk", "renderer", "ui", "services"])
-        assert.ok(!existsSync(join(siteRoot, product, directory)), `${product} must use shared ${directory}`);
+        assert.equal(existsSync(join(siteRoot, product, directory)), Boolean(previewStatic && product === "preview"), `${product} ${directory}`);
+    if (previewStatic) {
+      const identity = JSON.parse(readFileSync(join(siteRoot, "preview/renderer/build-identity.json"), "utf8"));
+      assert.equal(identity.product, "preview");
+      assert.equal(existsSync(join(siteRoot, "preview/renderer/sfx/break.mp3")), true);
+      assert.equal(existsSync(join(siteRoot, "preview/renderer/sfx/break.wav")), false);
+    }
     await page.goto(base + "editor/index.html");
     await page.locator(".welcome-title").waitFor();
     await page.evaluate(async () => { const editor = document.getElementById("workbench").editor; await editor.ready; await editor.command("file.demo"); });
@@ -120,7 +127,7 @@ try {
     } finally { releasePreviewModule(); await page.unrouteAll({ behavior: "wait" }); }
     await page.locator("#files").setInputFiles(folder);
     await page.locator("#difficulty:not([disabled])").waitFor({ timeout: 90000 });
-    assert.equal(new URL(await page.locator("#preview iframe").getAttribute("src")).pathname, `${prefix}renderer/index.html`);
+    assert.equal(new URL(await page.locator("#preview iframe").getAttribute("src")).pathname, `${prefix}${previewStatic ? "preview/" : ""}renderer/index.html`);
     await page.goto(base + "editor/examples/editor.html");
     await page.getByRole("status").filter({ hasText: "编辑器就绪" }).waitFor({ timeout: 90000 });
     await page.getByRole("button", { name: "加载示例", exact: true }).click();

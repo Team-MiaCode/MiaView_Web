@@ -73,16 +73,14 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser && npm run test:ui && npm run test:pages
-      - run: npm run build:pages && npm run sync:products -- --runtime && npm run check:products
+      - run: npm run sync:products -- --runtime && npm run check:products
       - run: npm run build:preview-static
-      - uses: actions/checkout@v4
-        with:
-          ref: 02e45c1827b925e5174a0745c074a933c2439750
-          path: build-devtools/sdk-demo-source
-      - run: npm run build:sdk-preview-demo -- build-devtools/products/preview build-devtools/sdk-preview-demo build-devtools/sdk-demo-source
+      - run: npm run build:pages -- build-devtools/pages build-devtools/preview-static
+      - run: npm run build:sdk-preview-demo
       - name: Validate feature Pages prefix
         env:
           MIACODE_PAGES_PREFIX: /MiaView_Web/feature/
+          MIACODE_PAGES_PREVIEW_STATIC: build-devtools/preview-static
         run: npm run test:pages
       - uses: actions/upload-artifact@v4
         with:
@@ -104,13 +102,6 @@ jobs:
         with:
           name: miaview-editor
           path: build-devtools/products/editor
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
-          name: miaview-preview-standalone
-          path: build-devtools/products/preview
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
@@ -287,15 +278,15 @@ jobs:
     needs: source-checks
     if: >-
       github.event_name != 'pull_request' && !inputs.editor_run_id &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/web-editor-migration') &&
-      !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/web-editor-migration' && inputs.main_run_id != '')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev') &&
+      !(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/WebEditorDev' && inputs.main_run_id != '')
     runs-on: ubuntu-24.04
     env:
       MIACODE_BUILD_DIR: ${{ github.workspace }}/build-devtools
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref == 'refs/heads/main' && 'feature/web-editor-migration' || 'main' }}
+          ref: ${{ github.ref == 'refs/heads/main' && 'WebEditorDev' || 'main' }}
           submodules: true
       - uses: actions/setup-node@v4
         with:
@@ -320,7 +311,17 @@ jobs:
           version=$(node -p "JSON.parse(require('fs').readFileSync('native/toolchain.json')).emscriptenVersion")
           .deps/emsdk/emsdk install "$version"
           .deps/emsdk/emsdk activate "$version"
-      - run: npm run check:repo && npm test && npm run build:native && npm run check:source && npm run build:pages -- build-devtools/pages
+      - run: npm run check:repo && npm test && npm run build:native && npm run check:source
+      - name: Package alternate Pages
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            npm ci
+            npm run sync:products -- --runtime
+            npm run build:preview-static
+            npm run build:pages -- build-devtools/pages build-devtools/preview-static
+          else
+            npm run build:pages -- build-devtools/pages
+          fi
       - run: git rev-parse HEAD > build-devtools/pages/source-revision.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -331,7 +332,7 @@ jobs:
 
   reuse-main-pages:
     needs: source-checks
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/web-editor-migration' && !inputs.editor_run_id && inputs.main_run_id != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/WebEditorDev' && !inputs.editor_run_id && inputs.main_run_id != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -375,7 +376,7 @@ jobs:
     needs: [build-preview, build-alternate-pages, reuse-main-pages]
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/web-editor-migration') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev') &&
       needs.build-preview.result == 'success' &&
       (needs.build-alternate-pages.result == 'success' || needs.reuse-main-pages.result == 'success')
     runs-on: ubuntu-24.04
@@ -392,23 +393,16 @@ jobs:
         with:
           name: miaview-alternate-pages
           path: build-devtools/alternate
-      - uses: actions/checkout@v4
-        with:
-          ref: standalone-preview
-          path: build-devtools/sdk-release
-          persist-credentials: false
       - name: Compose main, feature and SDK preview sites
         env:
           CURRENT_SHA: ${{ needs.build-preview.outputs.source_sha }}
         run: |
           alternate_sha=$(cat build-devtools/alternate/source-revision.txt)
-          SDK_PREVIEW_SHA=$(git -C build-devtools/sdk-release rev-parse HEAD)
-          export SDK_PREVIEW_SHA
           rm build-devtools/alternate/source-revision.txt
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/sdk-release build-devtools/deploy
+            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/deploy
           else
-            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/sdk-release build-devtools/deploy
+            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/deploy
           fi
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -438,10 +432,10 @@ jobs:
             const run_id = Number(process.env.EDITOR_RUN_ID);
             if (!Number.isSafeInteger(run_id) || run_id <= 0) throw new Error('Invalid editor run ID');
             const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id });
-            if (run.path !== '.github/workflows/web.yml' || run.head_branch !== 'feature/web-editor-migration' ||
+            if (run.path !== '.github/workflows/web.yml' || run.head_branch !== 'WebEditorDev' ||
                 !['push', 'workflow_dispatch'].includes(run.event) || run.status !== 'completed' ||
                 run.head_repository?.full_name !== context.payload.repository.full_name)
-              throw new Error('Expected a completed Web preview run from feature/web-editor-migration');
+              throw new Error('Expected a completed Web preview run from WebEditorDev');
             if (run.conclusion !== 'success') {
               if (process.env.ALLOW_FIREFOX_CRASH !== 'true' || run.conclusion !== 'failure')
                 throw new Error('Editor validation must succeed before publication');
@@ -479,11 +473,6 @@ jobs:
           run-id: ${{ inputs.editor_run_id }}
           name: github-pages
           path: build-devtools/validated-editor
-      - uses: actions/checkout@v4
-        with:
-          ref: standalone-preview
-          path: build-devtools/sdk-release
-          persist-credentials: false
       - name: Compose the validated editor and SDK sites
         env:
           FEATURE_SHA: ${{ steps.source.outputs.editor_sha }}
@@ -512,8 +501,7 @@ jobs:
             echo "The validated deployment does not contain the current Main revision" >&2
             exit 1
           fi
-          SDK_PREVIEW_SHA=$(git -C build-devtools/sdk-release rev-parse HEAD)
-          MAIN_SHA="$MAIN_SHA" SDK_PREVIEW_SHA="$SDK_PREVIEW_SHA" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/sdk-release build-devtools/deploy
+          MAIN_SHA="$MAIN_SHA" FEATURE_SHA="$FEATURE_SHA" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/deploy
       - uses: actions/upload-pages-artifact@v4
         with:
           path: build-devtools/deploy
@@ -522,12 +510,14 @@ jobs:
     needs: [prepare-pages, prepare-verified-pages, ui-acceptance, functional-acceptance]
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/web-editor-migration' ||
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev' ||
       (github.event_name == 'workflow_dispatch' && inputs.editor_run_id != '')) &&
       (needs.prepare-verified-pages.result == 'success' ||
       (needs.prepare-pages.result == 'success' && needs.ui-acceptance.result == 'success' && needs.functional-acceptance.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
+      contents: read
       pages: write
       id-token: write
     concurrency:
@@ -540,3 +530,34 @@ jobs:
       - uses: actions/configure-pages@v5
       - uses: actions/deploy-pages@v4
         id: deployment
+
+      - name: Download composed Pages artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: build-devtools/edgeone-artifact
+
+      - name: Extract composed Pages for EdgeOne
+        run: |
+          mkdir -p build-devtools/edgeone-pages
+          tar -xf build-devtools/edgeone-artifact/artifact.tar -C build-devtools/edgeone-pages
+          test -f build-devtools/edgeone-pages/deployment.json
+          test -f build-devtools/edgeone-pages/feature/preview/index.html
+          test -f build-devtools/edgeone-pages/standalone-preview/examples/sdk-preview/index.html
+
+      - uses: actions/checkout@v4
+        with:
+          path: deployment-source
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Fit WASM assets to the EdgeOne size limit
+        run: node deployment-source/scripts/prepare-edgeone-pages.mjs build-devtools/edgeone-pages
+
+      - name: Deploy to EdgeOne Pages
+        uses: TencentEdgeOne/edgeone-pages-action@v1
+        with:
+          token: ${{ secrets.EDGEONE_API_TOKEN }}
+          project-name: "miaview"
+          build-path: "./build-devtools/edgeone-pages"
