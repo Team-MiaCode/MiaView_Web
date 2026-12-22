@@ -154,10 +154,6 @@ jobs:
           path: .
       - uses: actions/download-artifact@v4
         with:
-          name: miaview-preview-runtime
-          path: build-devtools/preview-runtime
-      - uses: actions/download-artifact@v4
-        with:
           name: miaview-preview-static
           path: build-devtools/preview-static
       - uses: actions/download-artifact@v4
@@ -201,10 +197,6 @@ jobs:
         with:
           name: miaview-preview
           path: .
-      - uses: actions/download-artifact@v4
-        with:
-          name: miaview-preview-runtime
-          path: build-devtools/preview-runtime
       - run: npm run check:source
       - run: npm install --no-save --package-lock=false playwright@1.62.1
       - name: Use Ubuntu HTTPS package mirror
@@ -334,10 +326,19 @@ jobs:
         run: |
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             npm ci
-            npm run build:native:preview
-            npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime
+            legacy_preview=""
+            if node -e 'process.exit(Boolean(JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).scripts?.["build:native:preview"]) ? 0 : 1)'; then
+              npm run build:native:preview
+              npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime
+            else
+              npm run sync:products -- --runtime
+              legacy_preview=1
+            fi
             npm run build:preview-static
             npm run build:pages -- build-devtools/pages build-devtools/preview-static
+            if [ -n "$legacy_preview" ]; then
+              printf '%s\n' legacy > build-devtools/pages/legacy-preview-runtime.txt
+            fi
           else
             npm run build:pages -- build-devtools/pages
           fi
@@ -418,8 +419,13 @@ jobs:
         run: |
           alternate_sha=$(cat build-devtools/alternate/source-revision.txt)
           rm build-devtools/alternate/source-revision.txt
+          allow_legacy=""
+          if [ -f build-devtools/alternate/legacy-preview-runtime.txt ]; then
+            rm build-devtools/alternate/legacy-preview-runtime.txt
+            allow_legacy=1
+          fi
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/deploy
+            MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" ALLOW_LEGACY_FEATURE_PREVIEW="$allow_legacy" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/deploy
           else
             MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/deploy
           fi
@@ -526,13 +532,14 @@ jobs:
           path: build-devtools/deploy
 
   deploy-pages:
-    needs: [prepare-pages, prepare-verified-pages, ui-acceptance, functional-acceptance]
+    needs: [prepare-pages, prepare-verified-pages, ui-acceptance, functional-acceptance, lightweight-preview-acceptance]
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev' ||
       (github.event_name == 'workflow_dispatch' && inputs.editor_run_id != '')) &&
       (needs.prepare-verified-pages.result == 'success' ||
-      (needs.prepare-pages.result == 'success' && needs.ui-acceptance.result == 'success' && needs.functional-acceptance.result == 'success'))
+      (needs.prepare-pages.result == 'success' && needs.ui-acceptance.result == 'success' &&
+      needs.functional-acceptance.result == 'success' && needs.lightweight-preview-acceptance.result == 'success'))
     runs-on: ubuntu-24.04
     permissions:
       actions: read

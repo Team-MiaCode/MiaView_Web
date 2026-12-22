@@ -25,7 +25,7 @@ function createSiteInput(directory, withDemo = false) {
     ["examples/sdk-preview/app.mjs", "export {};\n"],
     ["examples/sdk-preview/page.css", "body {}\n"],
     ["preview/index.html", "<!doctype html><title>Lightweight player</title>"],
-    ["preview/renderer/build-identity.json", '{"product":"preview"}\n'],
+    ["preview/renderer/build-identity.json", '{"product":"preview","nativeBuildProfile":"preview-only"}\n'],
     ["preview/renderer/sfx/break.mp3", "lightweight sound"],
   ]) {
     const target = join(directory, relative);
@@ -68,7 +68,30 @@ test("compose-pages publishes the lightweight player and preserves both SDK demo
       cwd: root, encoding: "utf8",
     });
     assert.notEqual(rejected.status, 0);
-    assert.match(rejected.stderr, /must include the lightweight preview runtime/);
+    assert.match(rejected.stderr, /must include the lightweight preview-only runtime/);
+    for (const identity of ['{"product":"preview"}\n', '{"product":"preview","nativeBuildProfile":"editor"}\n']) {
+      writeFileSync(join(feature, "preview/renderer/build-identity.json"), identity);
+      const invalidProfile = spawnSync(process.execPath, [resolve(root, "scripts/compose-pages.mjs"), main, feature, join(work, "invalid-profile")], {
+        cwd: root, encoding: "utf8",
+      });
+      assert.notEqual(invalidProfile.status, 0);
+      assert.match(invalidProfile.stderr, /must include the lightweight preview-only runtime/);
+    }
+    writeFileSync(join(feature, "preview/renderer/build-identity.json"), '{"product":"preview"}\n');
+    const legacyAccepted = spawnSync(process.execPath, [resolve(root, "scripts/compose-pages.mjs"), main, feature, join(work, "legacy")], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, MAIN_SHA: mainSha, FEATURE_SHA: featureSha, ALLOW_LEGACY_FEATURE_PREVIEW: "1" },
+    });
+    assert.equal(legacyAccepted.status, 0, legacyAccepted.stderr || legacyAccepted.stdout);
+    writeFileSync(join(feature, "preview/renderer/build-identity.json"), '{"product":"preview","nativeBuildProfile":"editor"}\n');
+    const legacyRejected = spawnSync(process.execPath, [resolve(root, "scripts/compose-pages.mjs"), main, feature, join(work, "legacy-invalid")], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, MAIN_SHA: mainSha, FEATURE_SHA: featureSha, ALLOW_LEGACY_FEATURE_PREVIEW: "1" },
+    });
+    assert.notEqual(legacyRejected.status, 0);
+    assert.match(legacyRejected.stderr, /must include the lightweight preview-only runtime/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

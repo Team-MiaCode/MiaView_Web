@@ -18,7 +18,7 @@ npm run check:source
 npm run dev
 ```
 
-工具链版本见 `native/toolchain.json`，Qt 安装脚本为 `scripts/install-qt.py`。源码构建使用本目录的固定上游 `vendor/MiaCode/`、工具链 `.deps/` 与 Release 构建目录 `build-devtools/`，命令为 `npm run build:native`。预编译运行时按上游与 native 输入哈希核对。若需从主仓库打包带纯预览原生运行时的独立产物，请先在主仓库运行 `npm run build:native:preview`，再执行 `npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime`；在独立包目录中建议直接通过 `fetch-runtime.mjs` 拉取预编译轻量运行时。
+工具链版本见 `native/toolchain.json`，Qt 安装脚本为 `scripts/install-qt.py`。若需从主仓库打包带纯预览原生运行时的独立产物，请在主仓库运行 `npm run build:native:preview`，再执行 `npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime`。本独立预览包仅保留 `npm run build:native`（未包含 `build:native:preview`），源码构建默认产出完整编辑器运行时；在独立包目录中使用轻量运行时请直接通过 `fetch-runtime.mjs` 拉取预编译产物。预编译运行时按上游与 native 输入哈希核对。
 
 ## 嵌入网页
 
