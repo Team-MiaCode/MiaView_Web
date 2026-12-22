@@ -45,7 +45,7 @@ export class ExportPreview {
     ++this.mediaGeneration;
     this.audio.pause();
     this.video.pause();
-    if (this.source) { this.source.stop(); this.source.disconnect(); this.source = null; }
+    if (this.source) { this.source.onended = null; try { this.source.stop(); } catch {} this.source.disconnect(); this.source = null; }
     if (this.gain) { this.gain.disconnect(); this.gain = null; }
     this.cancelPlay?.(); this.cancelPlay = null;
   }
@@ -105,6 +105,10 @@ export class ExportPreview {
     const source = this.source = this.audio.context.createBufferSource(), gain = this.gain = this.audio.context.createGain();
     source.buffer = track; source.playbackRate.value = pv ? this.audio.rate : 1;
     source.connect(gain); gain.connect(this.audio.context.destination);
+    source.onended = () => {
+      source.disconnect(); gain.disconnect();
+      if (this.source === source) { this.source = null; this.gain = null; }
+    };
     gain.gain.value = pv ? introTrackGain(this.plan, elapsed) : clip.gain;
     source.start(this.audio.context.currentTime, clip.sourceStartSecond + elapsed,
       Math.min(clip.durationSeconds - elapsed, track.duration - clip.sourceStartSecond - elapsed));

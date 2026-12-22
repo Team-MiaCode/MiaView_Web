@@ -14,19 +14,21 @@
 #include <emscripten/emscripten.h>
 #include <malloc.h>
 #include "firework-layer.h"
+#include "document-bridge.h"
+#include "preferences-bridge.h"
+#include "appearance-bridge.h"
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 #include "cover-scene.h"
 #include "timeline-bridge.h"
-#include "document-bridge.h"
 #include "editor-bridge.h"
 #include "touch-bridge.h"
 #include "latency-bridge.h"
-#include "preferences-bridge.h"
-#include "appearance-bridge.h"
 #include "export-bridge.h"
-#include <optional>
 #include "app/services/Id3TagReader.h"
 #include "common/InputShortcutGesture.h"
 #include "app/runtime/latency/LatencyTestChartBuilder.h"
+#endif
+#include <optional>
 #include "app/runtime/ContentDurationConfig.h"
 #include "audio/PreviewAudioSettings.h"
 #include <QQmlExtensionPlugin>
@@ -47,6 +49,7 @@
 
 using namespace miacode::preview::scene;
 Q_IMPORT_QML_PLUGIN(MiaCode_PreviewPlugin)
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 EM_JS(void, publishCoverChange, (const char* data), {
     Module.onCoverChanged?.(UTF8ToString(data));
 });
@@ -56,22 +59,25 @@ EM_JS(void, publishCoverPlayback, (const char* data), {
 EM_JS(void, publishExportFrame, (), {
     Module.onExportFrame?.();
 });
+#endif
 EM_JS(void, publishPreviewFrame, (double started, double second), {
     Module.onPreviewFrame?.(performance.now(), started, second);
 });
 namespace {
 PreviewFrameState state;
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 WebExportScene* exportScene = nullptr;
 std::optional<PreviewFrameState> exportSavedState;
 bool exportFramePending = false;
 bool exportSavedPlaying = false;
 bool exportSavedSceneVisible = true, exportSavedCoverVisible = false;
+QPointer<WebCoverScene> coverScene;
+#endif
 PreviewQuickSceneRoot* scene = nullptr;
 PreviewQuickHudLayer* hud = nullptr;
 bool hudFontsReady = false;
 bool builtinSkinsReady = false;
 QQuickWindow* previewWindow = nullptr;
-QPointer<WebCoverScene> coverScene;
 QSize renderSize(1920, 1080);
 QByteArray response;
 QString skinDirectoryName = QStringLiteral("skinDX"), customOutlineFileName, effectiveOutlinePath;
@@ -87,9 +93,11 @@ constexpr qint64 kHudUpdateIntervalMs = 100;
 // Only the active chart/difficulty is retained. Markers and stats already live
 // in state; do not accumulate a second set of timelines for visited charts.
 WebDocument editorDocument;
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 WebEditor editor;
 WebTouchInput touchInput(state);
 WebLatency latency;
+#endif
 PreviewAudioSettings audioSettings;
 struct AudioChannel {
     const char* key;
@@ -134,7 +142,9 @@ PreviewOutlineVariant effectiveOutline = PreviewOutlineVariant::Line;
 int loadedDifficulty = 0;
 quint64 renderedRevision = 0;
 QByteArray cachedLoadResponse;
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 WebTimeline timeline;
+#endif
 QJsonObject sceneAudioData() {
     QVector<miacode::preview_sfx_timeline::Event> events;
     QVector<miacode::preview_sfx_timeline::TouchholdSpan> spans;
@@ -246,6 +256,7 @@ void mountAssets(const QString& root) {
         QFile::copy(resource, path);
     }
 }
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 void ensureCoverScene() {
     if (!coverScene) {
         coverScene = new WebCoverScene(previewWindow->contentItem());
@@ -259,9 +270,11 @@ void ensureCoverScene() {
         });
     }
 }
+#endif
 
 }
 
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 QJsonObject exportDocumentSnapshot() {
     auto document = editorDocument.snapshot();
     const auto& source = editorDocument.workspace.document();
@@ -269,6 +282,7 @@ QJsonObject exportDocumentSnapshot() {
         document.insert("bpm", miacode::chart_clock::clockBpmForChart(source, difficulty->chart));
     return document;
 }
+#endif
 
 extern "C" {
 EMSCRIPTEN_KEEPALIVE void miacode_builtin_skins_ready() {
@@ -279,17 +293,24 @@ EMSCRIPTEN_KEEPALIVE void miacode_builtin_skins_ready() {
     state.skin = loaded.skinAssets;
     state.judgeOverlay = loaded.judgeOverlayAssets;
     builtinSkinsReady = true;
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     timeline.invalidateSkin();
+#endif
     ++state.sceneContentRevision;
     refresh();
 }
 
 EMSCRIPTEN_KEEPALIVE void miacode_hud_fonts_ready() {
     hudFontsReady = true;
+#if defined(MIAVIEW_PREVIEW_ONLY)
+    hud->setVisible(true);
+#else
     hud->setVisible(!coverScene || !coverScene->isVisible());
+#endif
     refresh();
 }
 
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 EMSCRIPTEN_KEEPALIVE const char* miacode_export_asset(const char* kind, const char* name, const unsigned char* data, int count) {
     if (!exportScene || !data || count <= 0) return json({{"error", "Export asset is empty"}});
     return json(exportScene->storeAsset(QString::fromUtf8(kind), QString::fromUtf8(name), QByteArray(reinterpret_cast<const char*>(data), count)));
@@ -366,6 +387,7 @@ EMSCRIPTEN_KEEPALIVE void miacode_export_finish() {
     refresh();
     previewWindow->update();
 }
+#endif
 EMSCRIPTEN_KEEPALIVE const char* miacode_audio_command(const char* source) {
     const auto request = QJsonDocument::fromJson(QByteArray(source));
     if (!request.isObject()) return json({{"error", "Audio command must be an object"}});
@@ -471,18 +493,24 @@ EMSCRIPTEN_KEEPALIVE int miacode_hud_font_cache_entries() {
     return webHudFontCacheEntries();
 }
 EMSCRIPTEN_KEEPALIVE const char* miacode_settings() {
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     if (!exportSavedState) return json(settings());
     const auto render = state.render;
     state.render = exportSavedState->render;
     const auto values = settings();
     state.render = render;
     return json(values);
+#else
+    return json(settings());
+#endif
 }
 EMSCRIPTEN_KEEPALIVE const char* miacode_set_settings(const char* source) {
     using namespace miacode::preview_gameplay;
     const auto request = QJsonDocument::fromJson(QByteArray(source));
     if (!request.isObject()) return json({{"error", "预览设置必须为对象"}});
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     if (exportSavedState) state.render = exportSavedState->render;
+#endif
     auto values = settings();
     auto hudFonts = state.hudFontSettings;
     const QHash<QString, QPair<double, double>> ranges{
@@ -578,10 +606,13 @@ EMSCRIPTEN_KEEPALIVE const char* miacode_set_settings(const char* source) {
     pauseDisplayAltHoldActive = values.value("pauseDisplayAltHoldActive").toBool();
     touchPadAuthoringShortcut = values.value("touchPadAuthoringShortcut").toBool();
     touchPadAuthoringContext = values.value("touchPadAuthoringContext").toBool();
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     if (!touchPadAuthoringShortcut || !touchPadAuthoringContext) touchInput.reset();
+#endif
     applyPausedOutline();
     const auto mode = muriRenderModeFromToken(values.value("previewMode").toString());
     if (state.muriRenderOptions.renderMode != mode || reanalyze || supplied.contains("showJudgeMarkers") || supplied.contains("showTouchTrail")) applyRenderMode(mode);
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     if (exportSavedState) {
         exportScene->updateRenderSettings(state);
         exportSavedState->render = state.render;
@@ -592,6 +623,7 @@ EMSCRIPTEN_KEEPALIVE const char* miacode_set_settings(const char* source) {
         exportSavedState->muriRenderOptions = state.muriRenderOptions;
         exportSavedState->muriAnalysisReport = state.muriAnalysisReport;
     }
+#endif
     ++state.sceneContentRevision;
     if (appearanceChanged && scene) scene->invalidateTextureCache();
     refresh();
@@ -602,6 +634,7 @@ EMSCRIPTEN_KEEPALIVE void miacode_set_playing(int playing) {
     applyPausedOutline();
     refresh();
 }
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 EMSCRIPTEN_KEEPALIVE const char* miacode_touch_pointer(const char* source) {
     const auto request = QJsonDocument::fromJson(QByteArray(source));
     const auto identity = editorDocument.workspace.snapshot();
@@ -615,6 +648,7 @@ EMSCRIPTEN_KEEPALIVE const char* miacode_touch_pointer(const char* source) {
     }
     return json(result);
 }
+#endif
 const char* renderDocument(int difficultyId, bool resetTime, bool selectWorkspace = true) {
     using namespace miacode::timeline::offset;
     const SimaiDocument& doc = editorDocument.workspace.document();
@@ -630,16 +664,20 @@ const char* renderDocument(int difficultyId, bool resetTime, bool selectWorkspac
     };
     if (ids.isEmpty()) {
         clearScene();
+#if !defined(MIAVIEW_PREVIEW_ONLY)
         timeline.load(QString(), 0, miacode::simai::SimaiTimingMetadata());
+#endif
         chartLoaded = false;
         return json({{"error", "没有可预览的 inote 谱面"}});
     }
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     if (coverScene) {
         coverScene->setVisible(false);
         previewWindow->resize(renderSize);
         scene->setVisible(true);
         hud->setVisible(hudFontsReady);
     }
+#endif
     if (!ids.contains(difficultyId)) difficultyId = ids.last();
     if (selectWorkspace) editorDocument.workspace.selectDifficulty(difficultyId);
     const auto revision = editorDocument.workspace.snapshot().revision;
@@ -654,7 +692,9 @@ const char* renderDocument(int difficultyId, bool resetTime, bool selectWorkspac
     const auto* difficulty = doc.difficulty(difficultyId);
     bool firstOk = false;
     const double first = parsedFirstSeconds(doc.first, &firstOk);
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     timeline.load(difficulty->chart, firstOk && qIsFinite(first) ? first : 0, miacode::simai::buildTimingMetadata(doc));
+#endif
     if (!firstOk || !qIsFinite(first)) {
         clearScene();
         return json({{"error", "first 必须是有限的秒数"}});
@@ -708,6 +748,7 @@ EMSCRIPTEN_KEEPALIVE const char* miacode_load(const char* text, int difficultyId
 EMSCRIPTEN_KEEPALIVE const char* miacode_document() {
     return json(editorDocument.snapshot());
 }
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 EMSCRIPTEN_KEEPALIVE const char* miacode_export_preview_chart(int difficultyId) {
     return renderDocument(difficultyId, false, false);
 }
@@ -717,6 +758,7 @@ EMSCRIPTEN_KEEPALIVE const char* miacode_editor_command(const char* source) {
     const auto state = editorDocument.workspace.snapshot();
     return json(editor.command(request.object(), state.activeDifficultyId, state.documentOpenGeneration));
 }
+#endif
 EMSCRIPTEN_KEEPALIVE const char* miacode_document_command(const char* source) {
     const auto request = QJsonDocument::fromJson(QByteArray(source));
     if (!request.isObject()) return json({{"error", "Document command must be an object"}});
@@ -736,6 +778,7 @@ EMSCRIPTEN_KEEPALIVE const char* miacode_document_refresh() {
     const auto preview = QJsonDocument::fromJson(QByteArray(renderDocument(editorDocument.workspace.snapshot().activeDifficultyId, false)));
     return json({{"document", editorDocument.snapshot()}, {"preview", preview.object()}});
 }
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 EMSCRIPTEN_KEEPALIVE const char* miacode_document_save_text(int section) {
     return json({{"sourceText", editorDocument.workspace.textForSectionSave(section)},
         {"revision", double(editorDocument.workspace.snapshot().revision)}});
@@ -832,17 +875,21 @@ EMSCRIPTEN_KEEPALIVE void miacode_waveform_add(const float* samples, int count) 
 EMSCRIPTEN_KEEPALIVE double miacode_waveform_finish() {
     return timeline.finishWaveform();
 }
+#endif
 EMSCRIPTEN_KEEPALIVE double miacode_allocated_bytes() {
     return mallinfo().uordblks;
 }
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 EMSCRIPTEN_KEEPALIVE const char* miacode_background_settings(const char* source) {
     const auto request = QJsonDocument::fromJson(QByteArray(source));
     if (!request.isObject()) return json({{"error", "应用背景设置需要对象"}});
     return json(webBackgroundSettings(request.object()));
 }
+#endif
 EMSCRIPTEN_KEEPALIVE const char* miacode_import_font(const char* bytes, int count, const char* name) {
     return json(webImportFont(QByteArray(bytes, count), QString::fromUtf8(name)));
 }
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 EMSCRIPTEN_KEEPALIVE const char* miacode_shortcuts(const char* source) {
     const auto input = QJsonDocument::fromJson(QByteArray(source));
     if (!input.isObject()) return json({{"error", "快捷键配置需要对象"}});
@@ -929,6 +976,7 @@ EMSCRIPTEN_KEEPALIVE const char* miacode_latency_mix(int percent) {
     gains.insert("track", previewTrackVolume(mix));
     return json(gains);
 }
+#endif
 EMSCRIPTEN_KEEPALIVE void miacode_seek(double second) {
     if (!qIsFinite(second)) return;
     state.playheadSeconds = qMax(0.0, second);
@@ -1039,10 +1087,12 @@ int main(int argc, char** argv) {
     QObject::connect(&window, &QQuickWindow::frameSwapped, &window, [] {
         ++presentedFrames;
         publishPreviewFrame(frameRenderStarted, state.playheadSeconds);
+#if !defined(MIAVIEW_PREVIEW_ONLY)
         if (exportFramePending) {
             exportFramePending = false;
             publishExportFrame();
         }
+#endif
         // Sync the retained node after the warm-up draw so the adapter can
         // block its idle subtree. window.update() alone need not sync an item.
         if (scene != nullptr && !miaview::firework::ready()) scene->update();
@@ -1054,8 +1104,10 @@ int main(int argc, char** argv) {
     hud = new PreviewQuickHudLayer(window.contentItem());
     hud->setRenderTarget(QQuickPaintedItem::FramebufferObject);
     hud->setVisible(false);
+#if !defined(MIAVIEW_PREVIEW_ONLY)
     WebExportScene exportRenderer(window.contentItem());
     exportScene = &exportRenderer;
+#endif
     scene->setSize(renderSize);
     hud->setSize(renderSize);
     hud->setZ(1);

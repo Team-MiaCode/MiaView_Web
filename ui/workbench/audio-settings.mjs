@@ -4,12 +4,13 @@ import { translate } from "../components/translate.mjs";
 
 const channels = [["global", "global"], ["track", "track"], ["answer", "answer"], ["tap", "tap"], ["ex", "ex"], ["break", "break"], ["breakSlide", "break_slide"], ["slide", "slide"], ["touch", "touch"], ["firework", "firework"], ["intro", "intro"]];
 
-export function createAudioSettings({ viewState, documentSession, command, close = () => command("editor.close", { key: "audio-settings" }) }) {
+export function createAudioSettings({ viewState, documentSession, command, showIntro = true, close = () => command("editor.close", { key: "audio-settings" }) }) {
   const values = documentSession.audio?.channels || {};
   const t = key => translate(key, viewState.preferences.languageToken || "zh");
   const root = h("div", { className: "audio-settings native-form" });
   const mixer = h("div", { className: "audio-mixer", "aria-label": t("action.audio_settings") });
   for (const [key, token] of channels) {
+    if (!showIntro && key === "intro") continue;
     const state = values[key] || { percent: 100, muted: false };
     const label = t(`dialog.render_settings.audio.${token}`);
     const level = range(label, key, state.percent, 0, 100, (_, args) => {

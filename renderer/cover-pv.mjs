@@ -11,7 +11,10 @@ export class CoverPvFrames {
   constructor({ load, upload, failed }) {
     Object.assign(this, { load, upload, failed });
     this.pending = Promise.resolve();
-    this.decoders = []; this.software = false; this.limiter = new PreviewFrameLimiter(60); this.liveGeneration = 0;
+    this.configQueue = Promise.resolve();
+    this.configureGeneration = 0;
+    this.sourceGeneration = 0;
+    this.decoders = []; this.urls = []; this.software = false; this.limiter = new PreviewFrameLimiter(60); this.liveGeneration = 0;
     this.frames = 0; this.rejectedFrames = 0; this.timestamp = 0; this.requestedTime = 0;
     this.images = new Map();
     this.canvas = document.createElement("canvas");
@@ -25,32 +28,85 @@ export class CoverPvFrames {
   async setSource(blob) {
     this.clear();
     if (!blob) return;
-    this.blob = blob;
     const controller = this.controller = new AbortController();
+    const generation = ++this.sourceGeneration;
+    const createdUrls = [];
+    let createdDecoders = [];
+    this.blob = blob;
     try {
-      for (const video of this.videos) this.urls.push(await this.load(blob, controller.signal, video));
-      if (this.software) this.decoders = await this.openDecoders();
+      for (const video of this.videos) {
+        const url = await this.load(blob, controller.signal, video);
+        if (this.controller !== controller || this.sourceGeneration !== generation) {
+          URL.revokeObjectURL(url);
+          throw controller.signal.reason ?? new DOMException("封面 PV 资源切换", "AbortError");
+        }
+        createdUrls.push(url);
+        this.urls.push(url);
+      }
+      if (this.software) {
+        await this.configQueue.catch(() => {});
+        createdDecoders = await this.openDecoders(blob);
+        if (this.controller !== controller || this.sourceGeneration !== generation) {
+          await this.closeDecoders(createdDecoders);
+          throw controller.signal.reason ?? new DOMException("封面 PV 资源切换", "AbortError");
+        }
+        this.decoders = createdDecoders;
+      }
       controller.signal.throwIfAborted();
       this.available = true;
     } catch (error) {
-      controller.abort(); this.clear(); throw error;
+      if (this.controller === controller && this.sourceGeneration === generation) {
+        controller.abort(); this.clear();
+      } else {
+        for (const url of createdUrls) URL.revokeObjectURL(url);
+        await this.closeDecoders(createdDecoders);
+      }
+      throw error;
     }
   }
-  async openDecoders() {
-    const results = await Promise.allSettled(this.videos.map(() => SoftwareVideoFrames.open(this.blob)));
+  async closeDecoders(decoders) {
+    await Promise.allSettled(decoders.map(decoder => decoder.close()));
+  }
+  async openDecoders(blob = this.blob) {
+    const results = await Promise.allSettled(this.videos.map(() => SoftwareVideoFrames.open(blob)));
     const failed = results.find(result => result.status === "rejected");
-    if (failed) { for (const result of results) if (result.status === "fulfilled") result.value.close(); throw failed.reason; }
+    if (failed) {
+      await this.closeDecoders(results.filter(result => result.status === "fulfilled").map(result => result.value));
+      throw failed.reason;
+    }
     return results.map(result => result.value);
   }
-  async configure(settings) {
-    const software = settings.videoDecodePrefersSoftware;
-    if (software !== this.software) {
-      const decoders = software && this.blob ? await this.openDecoders() : [];
-      this.stopLive(); for (const decoder of this.decoders) decoder.close();
-      this.decoders = decoders; this.software = software; this.images.clear();
-    }
-    this.limiter = new PreviewFrameLimiter(frameRateForMode(settings.stageMediaFrameRateMode));
-    if (this.available && this.state) await this.update(this.state);
+  configure(settings) {
+    const generation = ++this.configureGeneration;
+    const run = this.configQueue.catch(() => {}).then(async () => {
+      if (generation !== this.configureGeneration) return;
+      const software = settings.videoDecodePrefersSoftware;
+      this.limiter = new PreviewFrameLimiter(frameRateForMode(settings.stageMediaFrameRateMode));
+      if (software !== this.software) {
+        this.stopLive();
+        const closing = this.decoders;
+        this.decoders = [];
+        this.images.clear();
+        if (closing.length) await this.closeDecoders(closing);
+        if (generation !== this.configureGeneration) { this.software = false; return; }
+        const blob = this.blob;
+        if (software && blob) {
+          let decoders;
+          try { decoders = await this.openDecoders(blob); }
+          catch (error) { this.software = false; throw error; }
+          if (generation !== this.configureGeneration || blob !== this.blob) {
+            await this.closeDecoders(decoders);
+            this.software = false;
+            return;
+          }
+          this.decoders = decoders;
+        }
+        this.software = software;
+      }
+      if (this.available && this.state && generation === this.configureGeneration) await this.update(this.state);
+    });
+    this.configQueue = run.catch(() => {});
+    return run;
   }
   update(state) {
     this.state = state;
@@ -152,10 +208,17 @@ export class CoverPvFrames {
   snapshot() { return { decoder: this.decoders.length ? "software" : "browser", frames: this.frames, rejectedFrames: this.rejectedFrames,
     timestamp: this.timestamp, requestedTime: this.requestedTime, pending: this.pendingFrame != null }; }
   clear() {
+    ++this.sourceGeneration;
     this.controller?.abort(new DOMException("封面 PV 资源切换", "AbortError"));
     this.available = false; this.stopLive(); this.images.clear();
     this.state = null;
-    for (const decoder of this.decoders) decoder.close(); this.decoders = []; this.blob = null;
+    const closing = this.decoders;
+    this.decoders = [];
+    this.blob = null;
+    if (closing.length) {
+      const task = this.closeDecoders(closing);
+      this.configQueue = this.configQueue.catch(() => {}).then(() => task);
+    }
     this.frames = this.rejectedFrames = this.timestamp = this.requestedTime = 0; this.pendingFrame = null;
     for (const video of this.videos) { video.removeAttribute("src"); video.load(); }
     for (const url of this.urls || []) URL.revokeObjectURL(url);

@@ -1,15 +1,38 @@
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sourcePin } from "./source-pin.mjs";
-import { rendererVersion, runtimeResourceFiles } from "./build-identity.mjs";
+import { nativeInputsFingerprint, rendererVersion, runtimeResourceFiles } from "./build-identity.mjs";
 import { writeRendererInventory } from "./update-artifacts.mjs";
 import { bundlePreviewVideo, compressPreviewSounds, isEditorRuntimePath } from "./preview-product.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const runtime = process.argv.includes("--runtime");
-const output = resolve(root, process.argv.find(arg => arg.startsWith("--output="))?.slice(9) ?? "build-devtools/products");
+const allowEditorRuntime = process.argv.includes("--allow-editor-runtime");
+const previewRuntimeOption = process.argv.find(arg => arg.startsWith("--preview-runtime="));
+const previewRuntimeArg = previewRuntimeOption?.slice(18);
+if (previewRuntimeOption !== undefined && !previewRuntimeArg?.trim())
+  throw new Error("--preview-runtime requires a non-empty directory path");
+const previewRuntime = previewRuntimeArg ? resolve(root, previewRuntimeArg) : null;
+const outputOption = process.argv.find(arg => arg.startsWith("--output="));
+const outputArg = outputOption?.slice(9);
+if (outputOption !== undefined && !outputArg?.trim())
+  throw new Error("--output requires a non-empty directory path");
+const output = resolve(root, outputArg ?? "build-devtools/products");
 if (existsSync(output)) throw new Error(`Use an empty product output directory: ${output}`);
+if (runtime) {
+  if (!previewRuntime && !allowEditorRuntime)
+    throw new Error("Packaging preview with --runtime requires --preview-runtime=<dir> (or explicit --allow-editor-runtime)");
+  const dirtyCheck = spawnSync("git", ["-C", "vendor/MiaCode", "status", "--porcelain", "--untracked-files=no"], {
+    cwd: root, encoding: "utf8",
+  });
+  if (dirtyCheck.status !== 0)
+    throw new Error(dirtyCheck.stderr || "Initialize vendor/MiaCode before syncing runtime products");
+  if (dirtyCheck.stdout.trim() !== "")
+    throw new Error("vendor/MiaCode has uncommitted tracked changes; commit or revert before syncing runtime products");
+}
 const generated = new Set(["miacode-preview.js", "miacode-preview.wasm", "miacode-analysis.js", "miacode-analysis.wasm", "qtloader.js", "theme.css", "build-identity.json", "artifact-manifest.json", "LICENSE", "LICENSE_SCOPE.md", "THIRD_PARTY_NOTICES.md", "sfx", ...runtimeResourceFiles]);
 const rootOnly = new Set(["scripts/sync-products.mjs", "tests/editor-template-smoke.mjs", "tests/products-smoke.mjs", "tests/product-closure.mjs", "tests/product-builds.mjs"]);
 const configuration = sourcePin(root);
@@ -45,7 +68,7 @@ for (const product of ["editor", "preview"]) {
   } else {
     delete productPackage.exports["./editor"];
     const previewScripts = new Set(["build:pages", "dev", "test", "check", "check:repo", "check:source", "check:types", "build:native", "sync:artifacts", "sync:ui", "sync:fonts", "sync:labels", "source:init", "runtime:fetch", "sync:media",
-      "test:browser", "test:firework", "test:ui", "test:video-geometry", "test:pv-sync", "test:analysis-worker", "test:preview-lifecycle", "test:preview-resources", "test:preview-benchmark", "test:preview-parity"]);
+      "test:browser", "test:firework", "test:ui", "test:video-geometry", "test:pv-sync", "test:preview-lifecycle", "test:preview-resources", "test:preview-benchmark", "test:preview-parity"]);
     productPackage.scripts = Object.fromEntries(Object.entries(productPackage.scripts).filter(([name]) => previewScripts.has(name)));
   }
   productPackage.files = ["index.html", "app.mjs", "page.css", "preview-window.html", "sdk", "renderer", "ui", "services", "backend", "README.md"];
@@ -62,12 +85,50 @@ for (const product of ["editor", "preview"]) {
     writeFileSync(join(destination, "tests/tsconfig.json"), JSON.stringify(typeConfig, null, 2) + "\n");
     if (runtime) {
       const renderer = join(destination, "renderer"), native = join(destination, "native");
+      if (previewRuntime) {
+        if (!existsSync(previewRuntime))
+          throw new Error(`Missing --preview-runtime directory: ${previewRuntime}`);
+        const previewIdentityPath = join(previewRuntime, "build-identity.json");
+        if (!existsSync(previewIdentityPath))
+          throw new Error(`Missing --preview-runtime identity: ${previewIdentityPath}`);
+        const previewIdentity = JSON.parse(readFileSync(previewIdentityPath, "utf8"));
+        if (previewIdentity.nativeBuildProfile !== "preview-only")
+          throw new Error(`Expected preview-only --preview-runtime profile, got: ${previewIdentity.nativeBuildProfile}`);
+        const git = (...args) => {
+          const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+          if (result.status !== 0) throw new Error(result.stderr || "Initialize vendor/MiaCode before syncing preview runtime");
+          return result.stdout.trim();
+        };
+        const upstreamCommit = git("-C", "vendor/MiaCode", "rev-parse", "HEAD");
+        const upstreamTree = git("-C", "vendor/MiaCode", "rev-parse", "HEAD^{tree}");
+        const expectedRevision = createHash("sha256").update(upstreamTree).digest("hex");
+        const toolchain = JSON.parse(readFileSync(join(native, "toolchain.json"), "utf8"));
+        if (previewIdentity.upstreamDirty ||
+          previewIdentity.upstreamGitCommit !== configuration.upstreamGitCommit ||
+          previewIdentity.upstreamGitCommit !== upstreamCommit ||
+          previewIdentity.upstreamTree !== upstreamTree ||
+          previewIdentity.sourceRevision !== expectedRevision ||
+          previewIdentity.nativeInputsFingerprint !== nativeInputsFingerprint(previewIdentity.sourceRevision, toolchain, native, "preview-only"))
+          throw new Error("Preview runtime does not match the pinned native source; run build:native:preview");
+        const previewFiles = ["miacode-preview.wasm", "miacode-preview.wasm.br", "miacode-preview.wasm.gz",
+          "miacode-preview.js", "miacode-preview.js.br", "miacode-preview.js.gz",
+          "qtloader.js", "miacode-slides.rcc", "miacode-skins.rcc", "miacode-skins.rcc.br", "miacode-hud.rcc",
+          "theme.css", "LICENSE", "THIRD_PARTY_NOTICES.md", "build-identity.json"];
+        for (const name of previewFiles) {
+          const source = join(previewRuntime, name);
+          if (!existsSync(source)) throw new Error(`Missing --preview-runtime file: ${source}`);
+          copyFileSync(source, join(renderer, name));
+        }
+        const previewSfx = join(previewRuntime, "sfx");
+        if (!existsSync(previewSfx)) throw new Error(`Missing --preview-runtime sfx directory: ${previewSfx}`);
+        cpSync(previewSfx, join(renderer, "sfx"), { recursive: true });
+      }
       copyFileSync(join(root, "products/preview/player-features.mjs"), join(renderer, "player-features.mjs"));
       await bundlePreviewVideo(join(root, "renderer"), renderer);
       await compressPreviewSounds(renderer);
       const identity = JSON.parse(readFileSync(join(renderer, "build-identity.json"), "utf8"));
       identity.product = "preview";
-      identity.version = rendererVersion(identity.sourceRevision, JSON.parse(readFileSync(join(native, "toolchain.json"), "utf8")), native, renderer);
+      identity.version = rendererVersion(identity.sourceRevision, JSON.parse(readFileSync(join(native, "toolchain.json"), "utf8")), native, renderer, identity.nativeBuildProfile ?? "editor");
       writeFileSync(join(renderer, "build-identity.json"), JSON.stringify(identity, null, 2) + "\n");
       writeRendererInventory(renderer);
     }

@@ -9,7 +9,8 @@ export function synchronizeVideoClock(video, second, rate, playing) {
     video.playbackRate = rate;
     return true;
   }
-  const correction = playing && Math.abs(error) > .002 ? Math.max(-.1, Math.min(.1, error * 3)) : 0;
+  const maxCorrection = Math.min(.1, rate * .15);
+  const correction = playing && Math.abs(error) > .002 ? Math.max(-maxCorrection, Math.min(maxCorrection, error * 3)) : 0;
   video.playbackRate = rate + correction;
   return false;
 }

@@ -14,9 +14,16 @@ for (const directory of [main, feature]) {
 }
 for (const file of ["index.html", "app.mjs", "page.css"])
   if (!existsSync(resolve(demo, file))) throw new Error(`SDK demo is missing ${file}: ${demo}`);
-const previewIdentity = resolve(feature, "preview/renderer/build-identity.json");
-if (!existsSync(previewIdentity) || JSON.parse(readFileSync(previewIdentity, "utf8")).product !== "preview")
-  throw new Error("Feature Pages must include the lightweight preview runtime");
+function verifyPreviewSide(directory, label, allowLegacy) {
+  const identityPath = resolve(directory, "preview/renderer/build-identity.json");
+  const identity = existsSync(identityPath) ? JSON.parse(readFileSync(identityPath, "utf8")) : null;
+  const validProfile = identity?.nativeBuildProfile === "preview-only"
+    || (allowLegacy && identity?.nativeBuildProfile === undefined);
+  if (identity?.product !== "preview" || !validProfile)
+    throw new Error(`${label} Pages must include the lightweight preview-only runtime`);
+}
+verifyPreviewSide(main, "Main", process.env.ALLOW_LEGACY_MAIN_PREVIEW === "1");
+verifyPreviewSide(feature, "Feature", process.env.ALLOW_LEGACY_FEATURE_PREVIEW === "1");
 mkdirSync(output, { recursive: true });
 const publishedBranches = new Set([resolve(main, "feature"), resolve(main, "standalone-preview")]);
 cpSync(main, output, { recursive: true, filter: path => !publishedBranches.has(path) });
@@ -27,7 +34,13 @@ const html = readFileSync(resolve(demo, "index.html"), "utf8");
 writeFileSync(resolve(demoEntry, "index.html"), html.replace("<head>", `<head>\n  <base href="../../../feature/${demoPath}/">`));
 writeFileSync(resolve(output, ".nojekyll"), "");
 writeFileSync(resolve(output, "deployment.json"), JSON.stringify({
-  main: { branch: "main", commit: process.env.MAIN_SHA, path: "/" },
+  main: {
+    branch: "main",
+    commit: process.env.MAIN_SHA,
+    path: "/",
+    previewPath: "/preview/",
+    sdkPreviewPath: `/${demoPath}/`,
+  },
   feature: { branch: "WebEditorDev", commit: process.env.FEATURE_SHA, path: "/feature/" },
   sdkPreview: {
     branch: "WebEditorDev",
