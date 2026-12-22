@@ -14,14 +14,17 @@ import { previewAppearanceSections } from "../ui/workbench/preview-settings.mjs"
 export function attachPlayerControls(controller, engine, parameters) {
   const preferenceKey = parameters.get("preferencesKey");
   const report = engine.fail;
+  const warn = (label, error) => { console.warn(label, error); };
   const preferences = { languageToken: "zh" };
   if (preferenceKey) {
-    try { Object.assign(preferences, JSON.parse(localStorage.getItem(preferenceKey))); } catch (error) { report(error); }
+    try { Object.assign(preferences, JSON.parse(localStorage.getItem(preferenceKey))); }
+    catch (error) { warn("偏好设置读取失败：", error); }
   }
   function savePreferences(changes) {
     Object.assign(preferences, changes);
     if (!preferenceKey) return;
-    try { localStorage.setItem(preferenceKey, JSON.stringify(preferences)); } catch (error) { report(error); }
+    try { localStorage.setItem(preferenceKey, JSON.stringify(preferences)); }
+    catch (error) { warn("偏好设置保存失败：", error); }
   }
   const viewState = { preferences };
   const documentSession = { previewValues: { ...preferences.previewValues } };
@@ -109,7 +112,7 @@ export function attachPlayerControls(controller, engine, parameters) {
     settingsTitle.textContent = trigger.title;
     trigger.setAttribute("aria-expanded", "true");
     const context = { viewState, documentSession, command, close: closeSettings };
-    const content = key === "audio-settings" ? createAudioSettings(context) : settingsTabs([
+    const content = key === "audio-settings" ? createAudioSettings({ ...context, showIntro: engine.supportsEditing?.() !== false }) : settingsTabs([
       ...previewAppearanceSections({ ...context, touchPadAuthoring: false, videoControls }),
       { key: "playback", label: "播放", render: playbackSettings },
     ], viewState.previewSettingsPage, page => { viewState.previewSettingsPage = page; });
@@ -294,7 +297,13 @@ export function attachPlayerControls(controller, engine, parameters) {
       savePreferences({ audioSettings: audio.settings });
     }
   }
-  function command(id, args = {}) { return execute(id, args).catch(report); }
+  const nonFatalCommands = new Set(["preview.fullscreen"]);
+  function command(id, args = {}) {
+    return execute(id, args).catch(error => {
+      if (nonFatalCommands.has(id)) { warn(`${id} 执行失败：`, error); return; }
+      report(error);
+    });
+  }
 
   const restorePreferences = engine.boot.then(async () => {
     if (signal.aborted) return;
@@ -313,7 +322,7 @@ export function attachPlayerControls(controller, engine, parameters) {
         Object.assign(documentSession, await appearance.list());
       }
       if (preferences.previewValues) await applyValues(preferences.previewValues);
-    } catch (error) { report(error); }
+    } catch (error) { warn("偏好设置恢复失败：", error); }
     if (signal.aborted) return;
     updatePlayback(engine.state());
     resize.observe(container);

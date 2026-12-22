@@ -222,6 +222,16 @@ export function normalizedSource(value, base, maidata = false) {
       throw new Error("contentType must be a string");
     result.contentType = value.contentType;
   }
+  if (value.cacheScope !== undefined) {
+    if (typeof value.cacheScope !== "string" || !value.cacheScope)
+      throw new Error("cacheScope must be a non-empty string");
+    result.cacheScope = value.cacheScope;
+  }
+  if (value.expiresAt !== undefined) {
+    if (typeof value.expiresAt !== "string" || !Number.isFinite(Date.parse(value.expiresAt)))
+      throw new Error("expiresAt must be a valid timestamp string");
+    result.expiresAt = value.expiresAt;
+  }
   return result;
 }
 export function normalizeChart(chart, base) {

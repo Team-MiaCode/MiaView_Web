@@ -21,19 +21,35 @@ export class SoftwareVideoFrames {
   constructor(input) {
     this.input = input; this.canvas = document.createElement("canvas");
     // Keep software frames in CPU memory before the presentation surface uploads them.
-    this.context = this.canvas.getContext("2d", { willReadFrequently: true }); this.pending = Promise.resolve();
+    this.context = this.canvas.getContext("2d", { willReadFrequently: true });
+    this.pending = Promise.resolve();
+    this.queuedReads = 0;
   }
   at(second) {
-    const task = this.pending.then(() => this.read(second));
+    if (this.closed) return Promise.reject(new DOMException("视频解码器关闭", "AbortError"));
+    ++this.queuedReads;
+    const task = this.pending.then(() => this.read(second)).finally(() => { --this.queuedReads; });
     this.pending = task.catch(() => {}); return task;
+  }
+  releaseFrames() {
+    this.current?.close(); this.next?.close(); this.current = this.next = null;
+    this.colorPixels = null;
+  }
+  releaseCursor() {
+    const cursor = this.cursor; this.cursor = null;
+    if (!cursor?.return) return null;
+    try { return Promise.resolve(cursor.return()).catch(() => {}); }
+    catch { return null; }
   }
   async read(second) {
     if (this.closed) throw new DOMException("视频解码器关闭", "AbortError");
     const target = Math.min(Math.max(this.firstTimestamp, second), this.lastTimestamp);
     try {
       if (!this.current || target < this.current.timestamp || target > this.current.timestamp + 1) {
-        await this.cursor?.return(); this.cursor = null; this.ended = false;
-        this.current?.close(); this.next?.close(); this.current = this.next = null;
+        const oldCursor = this.releaseCursor(); this.ended = false;
+        await oldCursor;
+        this.releaseFrames();
+        if (this.closed) throw new DOMException("视频解码器关闭", "AbortError");
         const frame = await this.sink.getSample(target);
         if (this.closed) { frame?.close(); throw new DOMException("视频解码器关闭", "AbortError"); }
         this.current = frame;
@@ -42,8 +58,11 @@ export class SoftwareVideoFrames {
       }
       if (this.current.timestamp >= this.lastTimestamp - .000001) this.ended = true;
       while (!this.ended) {
+        if (this.closed) throw new DOMException("视频解码器关闭", "AbortError");
         if (!this.next) {
-          const value = await this.cursor.next();
+          const cursor = this.cursor;
+          if (!cursor) throw new DOMException("视频解码器关闭", "AbortError");
+          const value = await cursor.next();
           if (this.closed) { value.value?.close(); throw new DOMException("视频解码器关闭", "AbortError"); }
           this.ended = value.done;
           if (value.done) break;
@@ -80,10 +99,29 @@ export class SoftwareVideoFrames {
     } catch (error) { if (this.closed) throw new DOMException("视频解码器关闭", "AbortError"); throw error; }
   }
   close() {
-    if (this.closed) return;
-    this.closed = true; this.input.dispose();
-    this.current?.close(); this.next?.close(); this.current = this.next = null;
-    this.colorPixels = null;
-    void this.cursor?.return().catch(() => {});
+    if (this.closeTask) return this.closeTask;
+    this.closed = true;
+    const closingCursor = this.releaseCursor();
+    const releaseCanvas = () => { this.canvas.width = this.canvas.height = 0; };
+    if (this.queuedReads === 0) {
+      this.releaseFrames();
+      releaseCanvas();
+      if (!closingCursor) {
+        this.input.dispose();
+        this.closeTask = Promise.resolve();
+        return this.closeTask;
+      }
+      this.closeTask = closingCursor.then(() => { this.input.dispose(); });
+      return this.closeTask;
+    }
+    this.closeTask = (async () => {
+      await Promise.allSettled([this.pending, closingCursor]);
+      const remainingCursor = this.releaseCursor();
+      if (remainingCursor) await remainingCursor;
+      this.releaseFrames();
+      releaseCanvas();
+      this.input.dispose();
+    })();
+    return this.closeTask;
   }
 }

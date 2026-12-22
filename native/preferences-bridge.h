@@ -3,7 +3,9 @@
 #include <QJsonObject>
 #include "core/scene/PreviewHudState.h"
 
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 QJsonObject webBackgroundSettings(const QJsonObject& values);
+#endif
 QJsonObject webImportFont(const QByteArray& bytes, const QString& name);
 bool webRemoveFont(const QString& path);
 void webReleaseHudFont(const QString& path);

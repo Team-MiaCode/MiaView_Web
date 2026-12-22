@@ -1,5 +1,7 @@
 #include "preferences-bridge.h"
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 #include "app/ui/preferences/AppBackgroundSettings.h"
+#endif
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -11,6 +13,7 @@ namespace {
 const QStringList fontAreas{"chart_info", "timestamp", "center_display", "object_stats", "debug_info"};
 }
 
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 QJsonObject webBackgroundSettings(const QJsonObject& values) {
     using namespace miacode::ui;
     QJsonObject source{{"enabled", values.value("enabled")}, {"image_path", values.value("imagePath")},
@@ -26,6 +29,7 @@ QJsonObject webBackgroundSettings(const QJsonObject& values) {
         {"sizeMode", appBackgroundSizeModeToken(normalized.sizeMode)}, {"position", appBackgroundPositionToken(normalized.position)},
         {"overlays", appBackgroundSettingsToJson(normalized).value("overlay_alpha")}};
 }
+#endif
 
 QJsonObject webImportFont(const QByteArray& bytes, const QString& name) {
     const auto suffix = QFileInfo(name).suffix().toLower();

@@ -10,6 +10,9 @@ const sha256 = async (bytes) =>
 
 // Disk only: don't retain a second in-memory copy of videos or engine bytes.
 // Cache failures (private browsing/quota) must never prevent playback.
+const CACHE_ORIGIN = "https://miacode-cache.invalid/";
+const CACHE_META_ORIGIN = "https://miacode-cache-meta.invalid/";
+
 export class PreviewByteCache {
   constructor(name, maxBytes, maxEntries = 64, storage = globalThis.caches, locks = globalThis.navigator?.locks) {
     this.name = name;
@@ -17,9 +20,42 @@ export class PreviewByteCache {
     this.maxEntries = maxEntries;
     this.storage = storage;
     this.locks = locks;
+    this.writeQueue = Promise.resolve();
   }
   key(hash, size, scope = "engine") {
-    return `https://miacode-cache.invalid/${encodeURIComponent(scope)}/${hash}/${size}`;
+    return `${CACHE_ORIGIN}${encodeURIComponent(scope)}/${hash}/${size}`;
+  }
+  metaKey(key) {
+    return `${CACHE_META_ORIGIN}${key.slice(CACHE_ORIGIN.length)}`;
+  }
+  runSerialized(action) {
+    if (this.locks?.request)
+      return this.locks.request(`miacode-cache:${this.name}`, action).catch(() => {});
+    const task = this.writeQueue.then(action);
+    this.writeQueue = task.catch(() => {});
+    return task.catch(() => {});
+  }
+  async readMeta(cache, key, response) {
+    try {
+      const metaResponse = await cache.match(this.metaKey(key));
+      if (metaResponse) {
+        const meta = await metaResponse.json();
+        const size = Number(meta?.size);
+        const lastAccess = Number(meta?.lastAccess);
+        if (Number.isFinite(size) && size >= 0 && Number.isFinite(lastAccess))
+          return { size, lastAccess };
+      }
+    } catch {}
+    const fallbackSize = Number((response ?? (await cache.match(key)))?.headers.get("x-miacode-size")) || this.maxBytes;
+    return { size: fallbackSize, lastAccess: 0 };
+  }
+  async writeMeta(cache, key, size, lastAccess = Date.now()) {
+    await cache.put(
+      this.metaKey(key),
+      new Response(JSON.stringify({ size, lastAccess }), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
   }
   async read(hash, size, scope) {
     try {
@@ -30,8 +66,14 @@ export class PreviewByteCache {
       if (!response) return null;
       const bytes = await response.arrayBuffer();
       if (bytes.byteLength !== size || (await sha256(bytes)) !== hash) {
+        await cache.delete(key);
+        await cache.delete(this.metaKey(key));
         return null;
       }
+      void this.runSerialized(async () => {
+        const activeCache = await this.storage.open(this.name);
+        if (await activeCache.match(key)) await this.writeMeta(activeCache, key, size);
+      });
       return bytes;
     } catch {
       return null;
@@ -39,44 +81,44 @@ export class PreviewByteCache {
   }
   async write(hash, bytes, scope) {
     // Each renderer has its own JavaScript realm, but CacheStorage is shared.
-    if (!this.storage || !this.locks || bytes.byteLength > this.maxBytes) return;
-    await this.locks.request(`miacode-cache:${this.name}`, async () => {
+    if (!this.storage || bytes.byteLength > this.maxBytes) return;
+    await this.runSerialized(async () => {
       const cache = await this.storage.open(this.name);
       const key = this.key(hash, bytes.byteLength, scope);
       await cache.delete(key);
-      const entries = await cache.keys();
-      let total = bytes.byteLength;
-      const sizes = await Promise.all(
-        entries.map(async (entry) => {
-          const response = await cache.match(entry);
-          return (
-            Number(response?.headers.get("x-miacode-size")) || this.maxBytes
-          );
-        }),
+      await cache.delete(this.metaKey(key));
+      const allKeys = await cache.keys();
+      const entries = allKeys.filter((entry) => !entry.url.startsWith(CACHE_META_ORIGIN));
+      const items = await Promise.all(
+        entries.map(async (entry) => ({
+          entry,
+          ...(await this.readMeta(cache, entry.url)),
+        })),
       );
-      total += sizes.reduce((sum, size) => sum + size, 0);
-      while (
-        entries.length &&
-        (total > this.maxBytes || entries.length >= this.maxEntries)
-      ) {
-        const entry = entries.shift();
-        total -= sizes.shift();
-        await cache.delete(entry);
+      items.sort((a, b) => a.lastAccess - b.lastAccess);
+      let total = bytes.byteLength + items.reduce((sum, item) => sum + item.size, 0);
+      while (items.length && (total > this.maxBytes || items.length >= this.maxEntries)) {
+        const victim = items.shift();
+        total -= victim.size;
+        await cache.delete(victim.entry);
+        await cache.delete(this.metaKey(victim.entry.url));
       }
+      const now = Date.now();
       await cache.put(
         key,
         new Response(bytes, {
           headers: { "x-miacode-size": String(bytes.byteLength) },
         }),
       );
-    }).catch(() => {});
+      await this.writeMeta(cache, key, bytes.byteLength, now);
+    });
   }
 }
 
 const engineCache = new PreviewByteCache(
   "miacode-engine-v1",
   160 * 1024 * 1024,
-  2,
+  4,
 );
 const assetCache = new PreviewByteCache("miacode-assets-v1", 128 * 1024 * 1024);
 
@@ -582,7 +624,8 @@ export class PreviewAudio {
   }
   replaceTimeline(events, segments) {
     for (const source of this.voices) if (source.kind !== "track") {
-      source.stop(); source.disconnect(); this.voices.delete(source);
+      try { source.stop(); } catch {}
+      source.disconnect(); this.voices.delete(source);
     }
     this.events = events; this.segments = segments;
     this.eventIndex = lowerBound(events, this.currentSecond());
@@ -619,6 +662,7 @@ export class PreviewAudio {
     const actualStart = Math.max(start, this.offset, this.currentSecond());
     const when = this.startedAt + (actualStart - this.offset) / this.rate;
     const offset = sourceOffset + (actualStart - start) / this.rate * sourceRate;
+    if (actualStart >= end || (!loop && offset >= buffer.duration)) return;
     const source = this.context.createBufferSource();
     const volume = this.context.createGain();
     source.buffer = buffer;

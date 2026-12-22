@@ -24,7 +24,7 @@ export class IntroAudition {
   stopSources() {
     this.cancelPlay?.();this.cancelPlay=null;
     ++this.mediaGeneration;
-    if(this.source){this.source.onended=null;this.source.stop();this.source.disconnect();this.source=null;}
+    if(this.source){this.source.onended=null;try{this.source.stop();}catch{}this.source.disconnect();this.source=null;}
     if(this.gain){this.gain.disconnect();this.gain=null;}
     this.video.pause();
   }

@@ -28,10 +28,11 @@ if (process.argv.includes("--source")) {
   assert.equal(git("-C", "vendor/MiaCode", "status", "--porcelain", "--untracked-files=no"), "");
   const toolchain = JSON.parse(readFileSync(new URL("native/toolchain.json", root)));
   for (const [key, value] of Object.entries(toolchain)) assert.equal(identity[key], value);
+  const nativeProfile = identity.nativeBuildProfile ?? "editor";
   assert.equal(identity.nativeInputsFingerprint, nativeInputsFingerprint(identity.sourceRevision, toolchain,
-    fileURLToPath(new URL("native/", root))), "Native inputs changed; rebuild JS/WASM");
+    fileURLToPath(new URL("native/", root)), nativeProfile), "Native inputs changed; rebuild JS/WASM");
   assert.equal(identity.version, rendererVersion(identity.sourceRevision, toolchain,
-    fileURLToPath(new URL("native/", root)), fileURLToPath(new URL("renderer/", root))),
+    fileURLToPath(new URL("native/", root)), fileURLToPath(new URL("renderer/", root)), nativeProfile),
     "Adapter or renderer changed; rebuild the versioned artifacts");
 }
 const player = readFileSync(new URL("renderer/player.mjs", root), "utf8");

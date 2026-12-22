@@ -1,6 +1,8 @@
 #include "document-bridge.h"
 #include <QJsonArray>
+#if !defined(MIAVIEW_PREVIEW_ONLY)
 #include "editor/BookmarkCommentSyntax.h"
+#endif
 #include "core/chart/document/ChartClockCount.h"
 #include "core/chart/model/TimelineMarkerOffset.h"
 
@@ -8,6 +10,11 @@ using namespace miacode;
 
 QJsonArray WebDocument::bookmarksForDifficulty(int id, const QString& text) const
 {
+#if defined(MIAVIEW_PREVIEW_ONLY)
+    Q_UNUSED(id);
+    Q_UNUSED(text);
+    return {};
+#else
     const auto cached = bookmarkCache_.constFind(id);
     if (cached != bookmarkCache_.cend() && cached->first == text) return cached->second;
     QJsonArray bookmarks;
@@ -18,6 +25,7 @@ QJsonArray WebDocument::bookmarksForDifficulty(int id, const QString& text) cons
     }
     bookmarkCache_.insert(id, {text, bookmarks});
     return bookmarks;
+#endif
 }
 
 QJsonObject WebDocument::snapshot() const

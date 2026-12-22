@@ -10,8 +10,8 @@ const playwright = await import(process.env.MIACODE_PLAYWRIGHT_MODULE
   ? pathToFileURL(resolve(process.env.MIACODE_PLAYWRIGHT_MODULE)).href : "playwright");
 const name = process.env.MIACODE_BROWSER ?? "chromium";
 const directory = resolve(process.env.MIAVIEW_PREVIEW_STATIC ?? "build-devtools/preview-static");
-const demoDirectory = resolve("build-devtools/sdk-preview-demo");
-const output = resolve("build-devtools/preview-validation");
+const demoDirectory = resolve(process.env.MIAVIEW_SDK_DEMO ?? "build-devtools/sdk-preview-demo");
+const output = resolve(process.env.MIAVIEW_VALIDATION_DIR ?? "build-devtools/preview-validation");
 const chart = "&title=Static player validation\n&lv_5=12\n&inote_5=(120){4}1,2,3,4,5,6,7,8,E\n&lv_6=13\n&inote_6=(120){4}1b,2h[4:1],3,4,A1,B2,C,Ch[4:1],E";
 const video = readFileSync("tests/fixtures/bg-pattern.webm").toString("base64");
 const cover = readFileSync("ui/components/icons/app.png").toString("base64");
@@ -68,6 +68,7 @@ async function mount(page, origin, controls, hud, withMedia) {
       const enabled = hud === "on";
       await preview.setSettings({
         showTimestamp: enabled, showChartInfoHud: enabled, showObjectStatsHud: enabled, showDebugInfo: false,
+        centerDisplay: hud === "center" ? 1 : 0,
       });
     }
     const files = { maidata: chart, difficulty: 5 };
@@ -152,22 +153,34 @@ async function exerciseSdk(origin, controls, hud) {
         await frame.getByRole("button", { name: "关闭设置", exact: true }).click();
       }
     }
-    await page.evaluate(async skinIcon => {
+    await page.evaluate(async ({ skinIcon, musicBase64 }) => {
       const blob = new Blob([Uint8Array.from(atob(skinIcon), char => char.charCodeAt(0))], { type: "image/png" });
       const skin = await preview.importSkin([{ path: "tap.png", image: blob }]);
       const applied = await preview.setSettings({ skinDirectoryName: skin.skinDirectoryName });
       if (applied.skinDirectoryName !== skin.skinDirectoryName) throw new Error("SDK skin application failed");
       const switched = await preview.selectDifficulty(6);
       if (switched.difficultyId !== 6) throw new Error("Difficulty switch failed");
-      for (const method of ["getAnalysis", "getExportCapabilities", "getCoverComposition"]) {
-        try { await preview[method](); } catch (error) {
+      const audioBlob = new Blob([Uint8Array.from(atob(musicBase64), char => char.charCodeAt(0))], { type: "audio/wav" });
+      const rejectedCalls = [
+        ["getAnalysis", () => preview.getAnalysis()],
+        ["getExportCapabilities", () => preview.getExportCapabilities()],
+        ["getCoverComposition", () => preview.getCoverComposition()],
+        ["readAudioInfo", () => preview.readAudioInfo(audioBlob)],
+        ["normalizeShortcuts", () => preview.normalizeShortcuts({})],
+        ["setInputShortcuts", () => preview.setInputShortcuts({})],
+        ["normalizeBackground", () => preview.normalizeBackground({})],
+        ["setLatency", () => preview.setLatency({})],
+        ["detectLatency", () => preview.detectLatency("bpm")],
+      ];
+      for (const [method, invoke] of rejectedCalls) {
+        try { await invoke(); } catch (error) {
           if (/当前独立播放器包不支持此编辑功能/.test(error.message)) continue;
           throw error;
         }
         throw new Error("Unexpectedly supported: " + method);
       }
       await preview.load(chartFiles);
-    }, readFileSync("ui/components/notes/DX/tap.png").toString("base64"));
+    }, { skinIcon: readFileSync("ui/components/notes/DX/tap.png").toString("base64"), musicBase64: music.toString("base64") });
     const software = await frame.locator("#stage-video").evaluate(async () =>
       typeof VideoDecoder !== "undefined" && (await VideoDecoder.isConfigSupported({ codec: "vp8" })).supported);
     if (software) {
@@ -295,7 +308,7 @@ try {
   } finally { await probe.close(); }
   await exerciseEntry(origin, "/index.html", "#maidata");
   report.entry = "pass";
-  for (const [controls, hud] of [[true, "default"], [false, "off"], [false, "on"]]) {
+  for (const [controls, hud] of [[true, "default"], [false, "off"], [false, "center"], [false, "on"]]) {
     report.sdk.push(await exerciseSdk(origin, controls, hud));
     console.log(name, JSON.stringify(report.sdk.at(-1)));
   }
@@ -305,6 +318,7 @@ try {
   await exerciseEntry(demoOrigin, "/index.html", "#maidata", { demo: true, viewport: { width: 1366, height: 850 } });
   await exerciseEntry(demoOrigin, "/examples/sdk-preview/index.html", "#maidata", { demo: true, viewport: { width: 390, height: 850 } });
   report.demo = "pass";
+  console.log(name, "audio", JSON.stringify(report.audio));
   for (const row of report.audio) {
     assert.ok(Math.abs(row.onsetMs) < 5, "Unexpected onset shift: " + JSON.stringify(row));
     assert.ok(Math.abs(row.durationMs) < 10, "Unexpected decoded duration: " + JSON.stringify(row));

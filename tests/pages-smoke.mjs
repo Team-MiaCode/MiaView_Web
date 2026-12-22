@@ -108,8 +108,14 @@ try {
     if (previewStatic) {
       const identity = JSON.parse(readFileSync(join(siteRoot, "preview/renderer/build-identity.json"), "utf8"));
       assert.equal(identity.product, "preview");
+      assert.equal(identity.nativeBuildProfile, "preview-only");
       assert.equal(existsSync(join(siteRoot, "preview/renderer/sfx/break.mp3")), true);
       assert.equal(existsSync(join(siteRoot, "preview/renderer/sfx/break.wav")), false);
+    }
+    if (existsSync(join(siteRoot, "examples/sdk-preview/index.html"))) {
+      await page.goto(base + "examples/sdk-preview/index.html");
+      await page.locator("#sources:not([disabled])").waitFor({ timeout: 90000 });
+      assert.equal(new URL(await page.locator("#preview iframe").getAttribute("src")).pathname, `${prefix}${previewStatic ? "preview/" : ""}renderer/index.html`);
     }
     await page.goto(base + "editor/index.html");
     await page.locator(".welcome-title").waitFor();

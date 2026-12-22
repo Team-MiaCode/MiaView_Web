@@ -22,7 +22,7 @@ try {
 const syncAt = BrowserVideoFrames.prototype.at;
 BrowserVideoFrames.prototype.at = function(second, rate) {
   const source = syncAt.call(this, second, rate);
-  window.syncSelection = {timestamp:source?.timestamp, frames:this.frames.map(frame=>frame.timestamp)};
+  window.syncSelection = {timestamp:source?.timestamp, frames:this.frames.map(frame=>frame.timestamp), maxFrames:this.maxFrames};
   return source;
 };` });
   });
@@ -92,16 +92,19 @@ qtLoad = async config => {
       video: new Blob([target.buffer], { type: "video/webm" }), difficulty: 5 });
   });
   const renderer = page.frames().find(frame => frame.url().includes("/renderer/index.html"));
+  // A source frame covers an interval. Convert distance to that interval to
+  // display time so the 60 Hz tolerance retains the same meaning at each rate.
+  const syncErrorMsFor = rate => sample => Math.max(sample.decodedFrame / 60 - sample.chartSecond,
+    sample.chartSecond - (sample.decodedFrame + 1) / 60, 0) / rate * 1000;
   for (const rate of [.25, .5, .75, 1, 1.25, 1.5, 1.75, 2]) {
     await page.evaluate(async rate => { await preview.pause(); await preview.seek(.3); await preview.setPlayback({ rate }); await preview.play(); }, rate);
+    await renderer.waitForFunction(() => window.lastDecodedFrame !== null && Number.isFinite(window.syncRenderedSecond)
+      && window.syncRenderedSecond >= .3 && Math.abs(Math.floor(window.syncRenderedSecond * 60) - window.lastDecodedFrame) <= 1, undefined, { timeout: 5000 });
     await renderer.evaluate(() => { syncSamples = []; beginSyncMeasurement(); });
     await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 1500)));
     const { samples, compositeSamples } = await renderer.evaluate(() => { syncActive = false; return { samples:syncSamples, compositeSamples:syncCompositeSamples }; });
     await page.evaluate(() => preview.pause());
-    // A source frame covers an interval. Convert distance to that interval to
-    // display time so the 60 Hz tolerance retains the same meaning at each rate.
-    const syncErrorMs = sample => Math.max(sample.decodedFrame / 60 - sample.chartSecond,
-      sample.chartSecond - (sample.decodedFrame + 1) / 60, 0) / rate * 1000;
+    const syncErrorMs = syncErrorMsFor(rate);
     const result = { rate, samples, compositeSamples, maximumFrameError: Math.max(...samples.map(sample => Math.abs(sample.frameError))),
       maximumSyncErrorMs: Math.max(...samples.map(syncErrorMs)), maximumCompositeSyncErrorMs: Math.max(...compositeSamples.map(syncErrorMs)) };
     results.push(result); assert.ok(samples.length > 40, JSON.stringify({ rate, samples: samples.length }));
@@ -110,10 +113,39 @@ qtLoad = async config => {
       JSON.stringify({ rate, maximumCompositeSyncErrorMs: result.maximumCompositeSyncErrorMs,
         examples: compositeSamples.filter(sample => syncErrorMs(sample) > 1000 / 60).slice(0, 5) }));
     const paused = await page.evaluate(() => preview.getState());
-    await renderer.waitForFunction(second => Math.abs(Math.floor(second * 60) - lastDecodedFrame) <= 1, paused.currentTime);
+    try {
+      await renderer.waitForFunction(second => Math.abs(Math.floor(second * 60) - lastDecodedFrame) <= 1, paused.currentTime, { timeout: 5000 });
+    } catch (error) {
+      console.log(await renderer.evaluate(expected => ({ rate: "paused", expected, decodedFrame: lastDecodedFrame,
+        renderedSecond: syncRenderedSecond, videoSecond: document.getElementById("stage-video").currentTime, selection: syncSelection }), paused.currentTime));
+      throw error;
+    }
     console.log(JSON.stringify({ rate, samples: samples.length, maximumFrameError: result.maximumFrameError,
       maximumSyncErrorMs: result.maximumSyncErrorMs, maximumCompositeSyncErrorMs: result.maximumCompositeSyncErrorMs }));
   }
+  await page.evaluate(async () => { await preview.pause(); await preview.seek(.3); await preview.setPlayback({ rate: 2 }); await preview.play(); });
+  await renderer.waitForFunction(() => window.lastDecodedFrame !== null && Number.isFinite(window.syncRenderedSecond)
+    && window.syncRenderedSecond >= .8 && Math.abs(Math.floor(window.syncRenderedSecond * 60) - window.lastDecodedFrame) <= 1, undefined, { timeout: 5000 });
+  const switchBaseline = await renderer.evaluate(() => window.syncRenderedSecond);
+  await page.evaluate(() => preview.setPlayback({ rate: .25 }));
+  await renderer.waitForFunction(baseline => Number.isFinite(window.syncRenderedSecond) && window.syncRenderedSecond > baseline, switchBaseline, { timeout: 5000 });
+  await renderer.evaluate(() => { syncSamples = []; beginSyncMeasurement(); });
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 800)));
+  const switchMeasurement = await renderer.evaluate(() => { syncActive = false; return { samples: syncSamples, compositeSamples: syncCompositeSamples }; });
+  await page.evaluate(() => preview.pause());
+  const switchErrorMs = syncErrorMsFor(.25);
+  assert.ok(switchMeasurement.compositeSamples.length > 20,
+    JSON.stringify({ rate: "2->0.25", count: switchMeasurement.compositeSamples.length }));
+  const firstCompositeSyncErrorMs = switchErrorMs(switchMeasurement.compositeSamples[0]);
+  const switchMaxCompositeSyncErrorMs = Math.max(...switchMeasurement.compositeSamples.map(switchErrorMs));
+  results.push({ rate: "2->0.25", samples: switchMeasurement.samples, compositeSamples: switchMeasurement.compositeSamples,
+    firstCompositeSyncErrorMs, maximumCompositeSyncErrorMs: switchMaxCompositeSyncErrorMs });
+  assert.ok(firstCompositeSyncErrorMs <= 1000 / 60 + 1e-9 && switchMaxCompositeSyncErrorMs <= 1000 / 60 + 1e-9,
+    JSON.stringify({ rate: "2->0.25", count: switchMeasurement.compositeSamples.length,
+      firstCompositeSyncErrorMs, switchMaxCompositeSyncErrorMs,
+      first: switchMeasurement.compositeSamples[0] }));
+  console.log(JSON.stringify({ rate: "2->0.25", samples: switchMeasurement.samples.length,
+    firstCompositeSyncErrorMs, maximumCompositeSyncErrorMs: switchMaxCompositeSyncErrorMs }));
   for (const second of [2.5, .25]) {
     console.log(JSON.stringify({ seek: second }));
     await page.evaluate(second => preview.seek(second), second);

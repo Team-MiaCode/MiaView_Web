@@ -37,8 +37,9 @@ for (const product of ["editor", "preview"]) {
   const { rendererVersion, nativeInputsFingerprint } = await import(pathToFileURL(join(root, "scripts/build-identity.mjs")));
   const identity = JSON.parse(readFileSync(join(root, "renderer/build-identity.json"), "utf8"));
   const toolchain = JSON.parse(readFileSync(join(root, "native/toolchain.json"), "utf8"));
-  assert.equal(identity.nativeInputsFingerprint, nativeInputsFingerprint(identity.sourceRevision, toolchain, join(root, "native")));
-  assert.equal(identity.version, rendererVersion(identity.sourceRevision, toolchain, join(root, "native"), join(root, "renderer")));
+  const nativeProfile = identity.nativeBuildProfile ?? "editor";
+  assert.equal(identity.nativeInputsFingerprint, nativeInputsFingerprint(identity.sourceRevision, toolchain, join(root, "native"), nativeProfile));
+  assert.equal(identity.version, rendererVersion(identity.sourceRevision, toolchain, join(root, "native"), join(root, "renderer"), nativeProfile));
   for (const name of ["index.html", "app.mjs", "page.css"]) {
     const source = resolve(authority, product === "preview" ? "products/preview" : "", name);
     assert.ok(readFileSync(join(root, name)).equals(readFileSync(source)), `${product}: entry differs ${name}`);

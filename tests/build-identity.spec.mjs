@@ -66,3 +66,37 @@ test("Text checkout line endings preserve build identity while binary WASM chang
     assert.notEqual(rendererVersion("revision", {}, native, renderer), version);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Preview-only profile ignores editor-only native files while tracking preview inputs", () => {
+  const root = mkdtempSync(join(tmpdir(), "miaview-build-identity-"));
+  try {
+    const native = join(root, "native");
+    mkdirSync(native);
+    const names = ["browser-host.cpp", "analysis-host.cpp", "runtime-resources.cpp", "CMakeLists.txt", "browser-assets.qrc.in",
+      "firework-layer.cpp", "firework-layer.h", "cover-scene.cpp", "cover-scene.h",
+      "timeline-bridge.cpp", "timeline-bridge.h", "document-bridge.cpp", "document-bridge.h",
+      "editor-bridge.cpp", "editor-bridge.h", "touch-bridge.cpp", "touch-bridge.h",
+      "latency-bridge.cpp", "latency-bridge.h", "preferences-bridge.cpp", "preferences-bridge.h",
+      "appearance-bridge.cpp", "appearance-bridge.h", "export-bridge.cpp", "export-bridge.h"];
+    for (const name of names) writeFileSync(join(native, name), `${name}\n`);
+    const revision = "b".repeat(64), toolchain = { qtVersion: "6.11.1" };
+    const editorFingerprint = nativeInputsFingerprint(revision, toolchain, native, "editor");
+    const previewFingerprint = nativeInputsFingerprint(revision, toolchain, native, "preview-only");
+    assert.notEqual(previewFingerprint, editorFingerprint);
+    for (const editorOnly of ["analysis-host.cpp", "timeline-bridge.cpp", "export-bridge.cpp", "cover-scene.cpp"]) {
+      const path = join(native, editorOnly), original = readFileSync(path);
+      writeFileSync(path, `${original.toString()}changed\n`);
+      assert.equal(nativeInputsFingerprint(revision, toolchain, native, "preview-only"), previewFingerprint, editorOnly);
+      assert.notEqual(nativeInputsFingerprint(revision, toolchain, native, "editor"), editorFingerprint, editorOnly);
+      writeFileSync(path, original);
+    }
+    for (const previewInput of ["browser-host.cpp", "document-bridge.cpp", "preferences-bridge.cpp", "CMakeLists.txt"]) {
+      const path = join(native, previewInput), original = readFileSync(path);
+      writeFileSync(path, `${original.toString()}changed\n`);
+      assert.notEqual(nativeInputsFingerprint(revision, toolchain, native, "preview-only"), previewFingerprint, previewInput);
+      writeFileSync(path, original);
+    }
+    assert.throws(() => nativeInputsFingerprint(revision, toolchain, native, "invalid-profile"), /Invalid native build profile/);
+    assert.throws(() => rendererVersion(revision, toolchain, native, native, "invalid-profile"), /Invalid native build profile/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
