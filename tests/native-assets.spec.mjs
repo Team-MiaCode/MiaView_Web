@@ -4,18 +4,17 @@ import { readFileSync } from "node:fs";
 
 const host = readFileSync(new URL("../native/browser-host.cpp", import.meta.url), "utf8");
 const resources = readFileSync(new URL("../native/browser-assets.qrc.in", import.meta.url), "utf8");
+const cmake = readFileSync(new URL("../native/CMakeLists.txt", import.meta.url), "utf8");
 
-test("native startup and lazy SD loading both use embedded Qt resources", () => {
-  assert.match(host, /setAssetRoot\(QStringLiteral\(":\/assets"\)\)/);
-  const skinRoots = [...host.matchAll(/PreviewSceneAssetLoader::load\(\s*"([^"]+)"/g)]
-    .map(match => match[1]).sort();
-  assert.deepEqual(skinRoots, [":/assets/skin/skinDX", ":/assets/skin/skinSD"]);
-  // Check that both loader roots still match the resource aliases we package.
-  for (const root of skinRoots)
-    assert.ok(resources.includes(`alias="${root.slice(2)}/tap.png"`), root);
+test("DX and SD tap assets are packaged in the independent skin resource", () => {
+  assert.match(cmake, /qt_add_binary_resources\(web_skins\s+"[^"]*browser-assets\.qrc"\s+DESTINATION\s+"[^"]*miacode-skins\.rcc"\)/);
+  for (const skin of ["skinDX", "skinSD"])
+    assert.ok(resources.includes(`alias="assets/skin/${skin}/tap.png"`), skin);
 });
 
-test("native host does not recreate a filesystem copy of the embedded bundle", () => {
-  assert.doesNotMatch(host, /["']\/assets(?:\/|["'])/);
-  assert.doesNotMatch(host, /\bmountAssets\b|QFile::copy|QDirIterator/);
+test("native host mounts skins only once the independent resource is registered", () => {
+  assert.match(host, /setAssetRoot\(QStringLiteral\("\/assets"\)\)/);
+  const mounts = [...host.matchAll(/\bmountAssets\("(:\/assets\/[^"]+)"\)/g)].map(match => match[1]);
+  assert.deepEqual(mounts, [":/assets/skin", ":/assets/noteguide", ":/assets/background"]);
+  assert.match(host, /void miacode_builtin_skins_ready\(\) \{\s*mountAssets\(":\/assets\/skin"\);\s*mountAssets\(":\/assets\/noteguide"\);/);
 });

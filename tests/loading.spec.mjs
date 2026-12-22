@@ -1,8 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { sha256Digest } from "../renderer/browser-crypto.mjs";
 import { PreviewMediaCache, loadPreviewRuntime } from "../renderer/runtime.mjs";
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+test("HTTP SHA-256 matches native hashing across padding boundaries and typed-array offsets", async () => {
+  for (const length of [0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 1000000]) {
+    const data = Uint8Array.from({ length: length + 8 }, (_, index) => index % 251);
+    const bytes = data.subarray(4, length + 4);
+    const digest = Buffer.from(await sha256Digest(bytes, {})).toString("hex");
+    assert.equal(digest, hash(bytes), `SHA-256 input length ${length}`);
+    assert.equal(Buffer.from(await sha256Digest(bytes.buffer, {})).toString("hex"), hash(data));
+  }
+});
 const deferred = () => {
   let resolve;
   const promise = new Promise((done) => {
@@ -150,6 +160,28 @@ test("PV times out at 30 seconds, aborts only its request, and never retries tha
   await Promise.resolve();
   assert.equal(reads, 1);
   assert.equal(prepared, 0, "Late completion must not attach the timed-out PV");
+});
+
+test("Reloading a chart skips the same timed-out PV and accepts a replacement", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cache = new PreviewMediaCache();
+  const video = { url: "https://example.com/slow.mp4" };
+  const resources = { maidata: new Blob(["chart"]), video };
+  let videoReads = 0;
+  const read = async resource => {
+    if (resource instanceof Blob) return resource.arrayBuffer();
+    if (++videoReads === 1) return new Promise(() => {});
+    return new ArrayBuffer(1);
+  };
+  const load = input => cache.load(input, {}, read, new AbortController().signal, undefined, async () => {});
+  const first = load(resources);
+  t.mock.timers.tick(30000);
+  assert.equal((await first.media).videoBlob, null);
+  assert.equal((await load({ ...resources, video: { ...video } }).media).videoBlob, null);
+  assert.equal(videoReads, 1);
+  const replacement = await load({ ...resources, video: { url: "https://example.com/new.mp4" } }).media;
+  assert.equal(replacement.videoBlob.size, 1);
+  assert.equal(videoReads, 2);
 });
 
 test("PV preparation shares the same deadline and parent cancellation is not a timeout", async (t) => {
@@ -337,4 +369,14 @@ test("WASM hash mismatch blocks glue execution even when compilation succeeds", 
   await assert.rejects(loading, /加载或校验失败/);
   assert.equal(f.executed(), false);
   assert.equal(f.persisted(), false);
+});
+
+test("Disposal during WASM compilation prevents runtime script execution", async () => {
+  const f = runtimeFixture(), controller = new AbortController();
+  const loading = loadPreviewRuntime("https://example.com/renderer/index.html",
+    f.fetcher, f.document, f.compiler, f.cache, controller.signal);
+  await f.compiling.promise;
+  controller.abort(); f.tail.resolve();
+  await assert.rejects(loading, { name: "AbortError" });
+  assert.equal(f.executed(), false);
 });

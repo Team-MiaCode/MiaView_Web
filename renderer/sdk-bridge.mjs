@@ -3,6 +3,7 @@ import {
   FRAME_SOURCE,
   trustedRequest,
   httpUrl,
+  isImmediateCommand,
 } from "./protocol.mjs";
 
 export function attachSdkBridge(engine, controller) {
@@ -19,6 +20,7 @@ export function attachSdkBridge(engine, controller) {
   let sessionId = null,
     disposed = false,
     queue = Promise.resolve();
+  let playbackRequest = 0;
   const send = (type, payload, extra = {}) => {
     if (!sessionId || disposed) return;
     const identity = engine.identity();
@@ -49,39 +51,47 @@ export function attachSdkBridge(engine, controller) {
     return engine.state();
   }
   const receive = (event) => {
-    const message = trustedRequest(event, window.parent, origin, sessionId);
+    const message = trustedRequest(event, window.parent, origin, sessionId, controller.commands);
     if (!message || disposed) return;
     if (!sessionId) {
       if (message.type !== "initialize") return;
       sessionId = message.sessionId;
     }
-    queue = queue.then(async () => {
+    const request = message.type === "pause" ? ++playbackRequest : playbackRequest;
+    const immediate = isImmediateCommand(message.type, message.payload);
+    const next = (immediate ? Promise.resolve() : queue).then(async () => {
       try {
         send("response", null, {
           requestId: message.requestId,
           ok: true,
-          value: await execute(message),
+          value: (message.type === "play" || message.type === "restart") && request !== playbackRequest ? engine.state() : await execute(message),
         });
       } catch (error) {
         if (disposed) return;
-        if (message.type === "load" || message.type === "selectDifficulty")
+        if (error.name !== "AbortError" && (message.type === "load" || message.type === "selectDifficulty"))
           engine.fail(error);
         send("response", null, {
           requestId: message.requestId,
           ok: false,
+          // Startup can fail before the renderer has loaded its own identity.
+          // The failed initialize request still belongs to the validated host session.
+          ...(message.type === "initialize" && {
+            playerVersion: message.payload?.playerVersion,
+            sourceRevision: message.payload?.sourceRevision,
+          }),
           error: { message: error.message ?? "Preview command failed" },
         });
       }
     });
+    if (message.type !== "getAnalysis" && !immediate) queue = next;
   };
   window.addEventListener("message", receive);
-  window.addEventListener(
-    "pagehide",
-    () => {
-      disposed = true;
-      unsubscribe();
-      window.removeEventListener("message", receive);
-    },
-    { once: true },
-  );
+  function pagehide(event) {
+    if (event.persisted) return;
+    disposed = true;
+    unsubscribe();
+    window.removeEventListener("message", receive);
+    window.removeEventListener("pagehide", pagehide);
+  }
+  window.addEventListener("pagehide", pagehide);
 }

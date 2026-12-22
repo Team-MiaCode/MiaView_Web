@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 const metricLabels = {
   engineLoad: "引擎下载、校验及编译",
   engineInit: "Qt 引擎初始化",
+  engineWarmup: "烟花首帧预热",
   chartLoad: "谱面加载总耗时",
   maidataRead: "谱面读取",
   audioRead: "音乐读取",
@@ -44,6 +45,7 @@ export function formatPerformanceReport(sessionId, report, receivedAt) {
   const phases = {
     "engine-load": "引擎加载",
     "engine-init": "Qt 初始化",
+    "engine-warmup": "烟花首帧预热",
     "chart-load": "谱面加载",
     ready: "已就绪",
     error: "发生错误",
@@ -67,9 +69,9 @@ export function formatPerformanceReport(sessionId, report, receivedAt) {
     lines.push(
       `PV 加载超时 ${number(c.videoLoadTimeouts)} 次 | 已取消并跳过，不再重试`,
     );
-  if (!initializing && report.videoPipeline === "browser-compositor")
+  if (!initializing && ["browser-canvas", "software-canvas"].includes(report.videoPipeline))
     lines.push(
-      `视频路径 browser-compositor | 解码 ${number(report.videoDecodedFrames)} | 丢帧 ${number(report.videoDroppedFrames)} | 重同步 ${number(c.videoResyncs)}`,
+      `视频路径 ${report.videoPipeline} | 呈现 ${number(report.videoPresentedFrames)} | 解码 ${report.videoDecodedFrames == null ? "—" : number(report.videoDecodedFrames)} | 丢帧 ${report.videoDroppedFrames == null ? "—" : number(report.videoDroppedFrames)} | 重同步 ${number(c.videoResyncs)}`,
     );
   for (const [name, metric] of Object.entries(report.metrics)) {
     if (!metricLabels[name]) continue;
