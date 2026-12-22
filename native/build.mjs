@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeArtifacts } from "./artifacts.mjs";
 import { syncTheme } from "../scripts/sync-theme.mjs";
@@ -22,10 +22,13 @@ const emsdk = resolve(process.env.MIACODE_EMSDK_ROOT ?? join(root, ".deps/emsdk"
 const configuredBuildDir = process.env.MIACODE_BUILD_DIR ? resolve(process.env.MIACODE_BUILD_DIR) : null;
 const build = previewOnly
   ? (configuredBuildDir
-      ? (configuredBuildDir.replace(/[\\/]+$/, "").endsWith("native-preview") ? configuredBuildDir : join(configuredBuildDir, "native-preview"))
+      ? (basename(configuredBuildDir) === "native-preview" ? configuredBuildDir : join(configuredBuildDir, "native-preview"))
       : join(root, "build-devtools/native-preview"))
   : (configuredBuildDir ?? join(root, "build-devtools"));
-const outputArg = process.argv.find(arg => arg.startsWith("--output="))?.slice(9);
+const outputOption = process.argv.find(arg => arg.startsWith("--output="));
+const outputArg = outputOption?.slice(9);
+if (outputOption !== undefined && !outputArg?.trim())
+  throw new Error("--output requires a non-empty directory path");
 const publicRoot = resolve(root, outputArg ?? (previewOnly ? "build-devtools/preview-runtime" : "renderer"));
 const jobs = Number(process.env.MIACODE_BUILD_JOBS ?? 4);
 if (!Number.isInteger(jobs) || jobs < 1 || jobs > 4)

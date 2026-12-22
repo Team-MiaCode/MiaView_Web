@@ -21,6 +21,8 @@ const previewNativeInputs = [
 ];
 
 function hashNativeInputs(hash, native, profile = "editor") {
+  if (profile !== "editor" && profile !== "preview-only")
+    throw new Error(`Invalid native build profile: ${profile}`);
   if (profile !== "editor") hash.update(`profile:${profile}`);
   const inputs = profile === "preview-only" ? previewNativeInputs : editorNativeInputs;
   for (const name of inputs)

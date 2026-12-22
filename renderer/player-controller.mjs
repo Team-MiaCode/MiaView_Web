@@ -5,6 +5,7 @@ const editingCommands = new Set([
   "setIntroAudition", "setExportPreview", "getExportCapabilities", "startExport", "cancelExport", "getExportStatus",
   "getAnalysis", "getDocumentSaveText", "editorCommand", "getTimeline", "navigateTimeline", "getTimelineFollow",
   "setCoverComposition", "setCoverChart", "getCoverComposition", "coverCommand", "importCoverImage", "exportCover",
+  "readAudioInfo", "normalizeShortcuts", "setInputShortcuts", "normalizeBackground", "setLatency", "detectLatency",
 ]);
 
 // The single command boundary used by both component controls and the SDK.

@@ -35,6 +35,7 @@ if (identity.product === "preview") {
   for (const stale of ["miacode-analysis.js", "miacode-analysis.js.br", "miacode-analysis.js.gz",
     "miacode-analysis.wasm", "miacode-analysis.wasm.br", "miacode-analysis.wasm.gz", "miacode-export.rcc"])
     rmSync(join(root, "renderer", stale), { force: true });
+  rmSync(join(root, "renderer/vendor"), { recursive: true, force: true });
   const sfxDir = join(root, "renderer/sfx");
   if (existsSync(sfxDir)) {
     for (const entry of readdirSync(sfxDir)) {

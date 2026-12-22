@@ -1,16 +1,25 @@
 import { cpSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sourcePin } from "./source-pin.mjs";
-import { rendererVersion, runtimeResourceFiles } from "./build-identity.mjs";
+import { nativeInputsFingerprint, rendererVersion, runtimeResourceFiles } from "./build-identity.mjs";
 import { writeRendererInventory } from "./update-artifacts.mjs";
 import { bundlePreviewVideo, compressPreviewSounds, isEditorRuntimePath } from "./preview-product.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const runtime = process.argv.includes("--runtime");
-const previewRuntimeArg = process.argv.find(arg => arg.startsWith("--preview-runtime="))?.slice(18);
+const previewRuntimeOption = process.argv.find(arg => arg.startsWith("--preview-runtime="));
+const previewRuntimeArg = previewRuntimeOption?.slice(18);
+if (previewRuntimeOption !== undefined && !previewRuntimeArg?.trim())
+  throw new Error("--preview-runtime requires a non-empty directory path");
 const previewRuntime = previewRuntimeArg ? resolve(root, previewRuntimeArg) : null;
-const output = resolve(root, process.argv.find(arg => arg.startsWith("--output="))?.slice(9) ?? "build-devtools/products");
+const outputOption = process.argv.find(arg => arg.startsWith("--output="));
+const outputArg = outputOption?.slice(9);
+if (outputOption !== undefined && !outputArg?.trim())
+  throw new Error("--output requires a non-empty directory path");
+const output = resolve(root, outputArg ?? "build-devtools/products");
 if (existsSync(output)) throw new Error(`Use an empty product output directory: ${output}`);
 const generated = new Set(["miacode-preview.js", "miacode-preview.wasm", "miacode-analysis.js", "miacode-analysis.wasm", "qtloader.js", "theme.css", "build-identity.json", "artifact-manifest.json", "LICENSE", "LICENSE_SCOPE.md", "THIRD_PARTY_NOTICES.md", "sfx", ...runtimeResourceFiles]);
 const rootOnly = new Set(["scripts/sync-products.mjs", "tests/editor-template-smoke.mjs", "tests/products-smoke.mjs", "tests/product-closure.mjs", "tests/product-builds.mjs"]);
@@ -73,6 +82,22 @@ for (const product of ["editor", "preview"]) {
         const previewIdentity = JSON.parse(readFileSync(previewIdentityPath, "utf8"));
         if (previewIdentity.nativeBuildProfile !== "preview-only")
           throw new Error(`Expected preview-only --preview-runtime profile, got: ${previewIdentity.nativeBuildProfile}`);
+        const git = (...args) => {
+          const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+          if (result.status !== 0) throw new Error(result.stderr || "Initialize vendor/MiaCode before syncing preview runtime");
+          return result.stdout.trim();
+        };
+        const upstreamCommit = git("-C", "vendor/MiaCode", "rev-parse", "HEAD");
+        const upstreamTree = git("-C", "vendor/MiaCode", "rev-parse", "HEAD^{tree}");
+        const expectedRevision = createHash("sha256").update(upstreamTree).digest("hex");
+        const toolchain = JSON.parse(readFileSync(join(native, "toolchain.json"), "utf8"));
+        if (previewIdentity.upstreamDirty ||
+          previewIdentity.upstreamGitCommit !== configuration.upstreamGitCommit ||
+          previewIdentity.upstreamGitCommit !== upstreamCommit ||
+          previewIdentity.upstreamTree !== upstreamTree ||
+          previewIdentity.sourceRevision !== expectedRevision ||
+          previewIdentity.nativeInputsFingerprint !== nativeInputsFingerprint(previewIdentity.sourceRevision, toolchain, native, "preview-only"))
+          throw new Error("Preview runtime does not match the pinned native source; run build:native:preview");
         const previewFiles = ["miacode-preview.wasm", "miacode-preview.wasm.br", "miacode-preview.wasm.gz",
           "miacode-preview.js", "miacode-preview.js.br", "miacode-preview.js.gz",
           "qtloader.js", "miacode-slides.rcc", "miacode-skins.rcc", "miacode-skins.rcc.br", "miacode-hud.rcc",

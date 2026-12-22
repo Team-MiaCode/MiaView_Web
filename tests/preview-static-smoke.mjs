@@ -152,22 +152,34 @@ async function exerciseSdk(origin, controls, hud) {
         await frame.getByRole("button", { name: "关闭设置", exact: true }).click();
       }
     }
-    await page.evaluate(async skinIcon => {
+    await page.evaluate(async ({ skinIcon, musicBase64 }) => {
       const blob = new Blob([Uint8Array.from(atob(skinIcon), char => char.charCodeAt(0))], { type: "image/png" });
       const skin = await preview.importSkin([{ path: "tap.png", image: blob }]);
       const applied = await preview.setSettings({ skinDirectoryName: skin.skinDirectoryName });
       if (applied.skinDirectoryName !== skin.skinDirectoryName) throw new Error("SDK skin application failed");
       const switched = await preview.selectDifficulty(6);
       if (switched.difficultyId !== 6) throw new Error("Difficulty switch failed");
-      for (const method of ["getAnalysis", "getExportCapabilities", "getCoverComposition"]) {
-        try { await preview[method](); } catch (error) {
+      const audioBlob = new Blob([Uint8Array.from(atob(musicBase64), char => char.charCodeAt(0))], { type: "audio/wav" });
+      const rejectedCalls = [
+        ["getAnalysis", () => preview.getAnalysis()],
+        ["getExportCapabilities", () => preview.getExportCapabilities()],
+        ["getCoverComposition", () => preview.getCoverComposition()],
+        ["readAudioInfo", () => preview.readAudioInfo(audioBlob)],
+        ["normalizeShortcuts", () => preview.normalizeShortcuts({})],
+        ["setInputShortcuts", () => preview.setInputShortcuts({})],
+        ["normalizeBackground", () => preview.normalizeBackground({})],
+        ["setLatency", () => preview.setLatency({})],
+        ["detectLatency", () => preview.detectLatency("bpm")],
+      ];
+      for (const [method, invoke] of rejectedCalls) {
+        try { await invoke(); } catch (error) {
           if (/当前独立播放器包不支持此编辑功能/.test(error.message)) continue;
           throw error;
         }
         throw new Error("Unexpectedly supported: " + method);
       }
       await preview.load(chartFiles);
-    }, readFileSync("ui/components/notes/DX/tap.png").toString("base64"));
+    }, { skinIcon: readFileSync("ui/components/notes/DX/tap.png").toString("base64"), musicBase64: music.toString("base64") });
     const software = await frame.locator("#stage-video").evaluate(async () =>
       typeof VideoDecoder !== "undefined" && (await VideoDecoder.isConfigSupported({ codec: "vp8" })).supported);
     if (software) {

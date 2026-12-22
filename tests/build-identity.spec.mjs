@@ -96,5 +96,7 @@ test("Preview-only profile ignores editor-only native files while tracking previ
       assert.notEqual(nativeInputsFingerprint(revision, toolchain, native, "preview-only"), previewFingerprint, previewInput);
       writeFileSync(path, original);
     }
+    assert.throws(() => nativeInputsFingerprint(revision, toolchain, native, "invalid-profile"), /Invalid native build profile/);
+    assert.throws(() => rendererVersion(revision, toolchain, native, native, "invalid-profile"), /Invalid native build profile/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
