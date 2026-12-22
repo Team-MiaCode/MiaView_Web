@@ -64,59 +64,9 @@ function readWaveTiming(path) {
     const length = wave.readUInt32LE(offset + 4), start = offset + 8;
     if (start + length > wave.length) break;
     if (chunk === "fmt " && length >= 16)
-      format = {
-        audioFormat: wave.readUInt16LE(start),
-        channels: wave.readUInt16LE(start + 2),
-        sampleRate: wave.readUInt32LE(start + 4),
-        blockAlign: wave.readUInt16LE(start + 12),
-        bitsPerSample: wave.readUInt16LE(start + 14),
-      };
-    if (chunk === "data" && format?.blockAlign && format.sampleRate && format.channels && length % format.blockAlign === 0) {
-      const frames = length / format.blockAlign;
-      const bytesPerSample = format.bitsPerSample / 8;
-      const readSample = pos => {
-        if (format.audioFormat === 1) {
-          if (format.bitsPerSample === 8) return (wave.readUInt8(pos) - 128) / 128;
-          if (format.bitsPerSample === 16) return wave.readInt16LE(pos) / 32768;
-          if (format.bitsPerSample === 24) {
-            const value = wave.readUIntLE(pos, 3);
-            return (value >= 0x800000 ? value - 0x1000000 : value) / 8388608;
-          }
-          if (format.bitsPerSample === 32) return wave.readInt32LE(pos) / 2147483648;
-        } else if (format.audioFormat === 3) {
-          if (format.bitsPerSample === 32) return wave.readFloatLE(pos);
-          if (format.bitsPerSample === 64) return wave.readDoubleLE(pos);
-        }
-        throw new Error(`Unsupported WAV format (${format.audioFormat}/${format.bitsPerSample}): ${path}`);
-      };
-      let peak = 0;
-      for (let i = 0; i < frames; i++) {
-        const frameOffset = start + i * format.blockAlign;
-        for (let ch = 0; ch < format.channels; ch++) {
-          const magnitude = Math.abs(readSample(frameOffset + ch * bytesPerSample));
-          if (magnitude > peak) peak = magnitude;
-        }
-      }
-      let onsetFrame = 0;
-      if (peak > 0) {
-        const threshold = Math.max(peak * 0.01, 1e-3);
-        for (let i = 0; i < frames; i++) {
-          const frameOffset = start + i * format.blockAlign;
-          let hit = false;
-          for (let ch = 0; ch < format.channels; ch++) {
-            if (Math.abs(readSample(frameOffset + ch * bytesPerSample)) >= threshold) {
-              hit = true;
-              break;
-            }
-          }
-          if (hit) {
-            onsetFrame = i;
-            break;
-          }
-        }
-      }
-      return { frames, sampleRate: format.sampleRate, onsetFrame };
-    }
+      format = { sampleRate: wave.readUInt32LE(start + 4), blockAlign: wave.readUInt16LE(start + 12) };
+    if (chunk === "data" && format?.blockAlign && format.sampleRate && length % format.blockAlign === 0)
+      return { frames: length / format.blockAlign, sampleRate: format.sampleRate };
     offset = start + length + (length % 2);
   }
   throw new Error("Invalid WAV sample layout: " + path);
