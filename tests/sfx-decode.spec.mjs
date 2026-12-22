@@ -29,3 +29,59 @@ test("sound effects remove untrimmed MP3 lead-in and padding at the decoder samp
   assert.deepEqual(Array.from(result.getChannelData(0).slice(0, 2)), [0.5, 0.25]);
   assert.deepEqual(Array.from(result.getChannelData(1).slice(0, 2)), [-0.25, 0.5]);
 });
+
+test("sound effects detect 44.1kHz/48kHz lead-in candidates using onsetFrame and ignore trailing padding", async () => {
+  for (const sampleRate of [44100, 48000]) {
+    const scale = sampleRate / 44100;
+    const frames = Math.round(4410 * scale);
+    const onsetFrame = 120;
+    const scaledOnset = Math.round(onsetFrame * scale);
+    const caseTiming = { sampleRate: 44100, frames: 4410, leadingFrames: 1105, onsetFrame };
+    for (const lead of [0, 529, 576, 1105]) {
+      const expectedStart = Math.round(lead * scale);
+      const trailing = Math.round(1200 * scale);
+      const decoded = buffer(frames + expectedStart + trailing, sampleRate);
+      decoded.getChannelData(0)[expectedStart + scaledOnset] = 0.5;
+      decoded.getChannelData(1)[expectedStart + scaledOnset + 1] = -0.25;
+      const context = {
+        decodeAudioData: async () => decoded,
+        createBuffer: (_, length, rate) => buffer(length, rate),
+      };
+      const result = await decodeSoundEffect(context, null, caseTiming);
+      assert.equal(result.length, frames);
+      assert.equal(result.getChannelData(0)[scaledOnset], 0.5, `rate=${sampleRate} lead=${lead}`);
+      assert.equal(result.getChannelData(1)[scaledOnset + 1], -0.25, `rate=${sampleRate} lead=${lead}`);
+    }
+  }
+});
+
+test("sound effects without onsetFrame fall back to silence validation before trimming lead-in", async () => {
+  const leadIn = 1203;
+  const decoded = buffer(6800);
+  decoded.getChannelData(0)[100] = 0.5;
+  const context = {
+    decodeAudioData: async () => decoded,
+    createBuffer: (_, length, rate) => buffer(length, rate),
+  };
+  const result = await decodeSoundEffect(context, null, timing);
+  assert.equal(result.length, 4800);
+  assert.equal(result.getChannelData(0)[100], 0.5);
+  assert.ok(leadIn > 100);
+});
+
+test("sound effects onset threshold matches preview-product relative peak threshold and ignores weak pre-ringing", async () => {
+  const decoded = buffer(4800 + 1203 + 500, 48000);
+  const onsetFrame = 120;
+  const scale = 48000 / 44100;
+  const scaledOnset = Math.round(onsetFrame * scale);
+  // Weak pre-ringing above 1e-4 but below 1% of peak (0.5 * 0.01 = 0.005).
+  decoded.getChannelData(0)[50] = 0.002;
+  decoded.getChannelData(0)[1203 + scaledOnset] = 0.5;
+  const context = {
+    decodeAudioData: async () => decoded,
+    createBuffer: (_, length, rate) => buffer(length, rate),
+  };
+  const result = await decodeSoundEffect(context, null, { ...timing, onsetFrame });
+  assert.equal(result.length, 4800);
+  assert.equal(result.getChannelData(0)[scaledOnset], 0.5);
+});

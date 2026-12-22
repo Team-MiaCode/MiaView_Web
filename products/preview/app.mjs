@@ -46,17 +46,23 @@ function selectProject(project) {
   void queueDocument(async () => {
     loaded = false;
     const info = await preview.load({ ...project.chart, video: undefined, filePath: project.path });
+    loaded = true;
+    difficulty.replaceChildren(...info.charts.map(chart => new Option(chart.label, String(chart.id))));
+    difficulty.value = String(info.difficultyId);
+    enableDocumentControls(true);
+    status(info.title || project.label);
     if (project.files) {
       const snapshot = await preview.getDocument();
       const resolved = resolveChartMedia(project.files, project.path, snapshot.metadataVideoPath);
       const resources = { ...project.chart, ...resolved };
-      await preview.setResources({ video: resources.video ?? null,
-        ...("cover" in resolved ? { cover: resolved.cover } : {}) });
+      const updates = {};
+      if (resources.video) updates.video = resources.video;
+      if ("cover" in resolved && resolved.cover !== project.chart.cover) updates.cover = resolved.cover;
+      if (Object.keys(updates).length) {
+        try { await preview.setResources(updates); }
+        catch (error) { report(error); }
+      }
     }
-    loaded = true;
-    difficulty.replaceChildren(...info.charts.map(chart => new Option(chart.label, String(chart.id))));
-    difficulty.value = String(info.difficultyId);
-    status(info.title || project.label);
   }).catch(report);
 }
 element("files").addEventListener("change", event => {

@@ -105,6 +105,8 @@ test("close waits for active cursor.next and cursor.return before closing frames
 
     assert.equal(events.filter(event => event === "input.dispose").length, 1);
     assert.equal(events.at(-1), "input.dispose");
+    assert.equal(reader.canvas.width, 0);
+    assert.equal(reader.canvas.height, 0);
     assert.ok(events.indexOf("close:frame@0.5") < events.indexOf("input.dispose"));
     assert.ok(events.indexOf("close:frame@0") < events.indexOf("input.dispose"));
     assert.ok(events.indexOf("cursor.return:done") < events.indexOf("input.dispose"));
@@ -217,4 +219,6 @@ test("idle close releases frames immediately and waits for cursor.return before 
     assert.equal(returnCalls, 1);
     assert.equal(events.filter(event => event === "input.dispose").length, 1);
     assert.equal(events.at(-1), "input.dispose");
+    assert.equal(reader.canvas.width, 0);
+    assert.equal(reader.canvas.height, 0);
   }));

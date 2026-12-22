@@ -78,6 +78,8 @@ export function createPlayerEngine(view) {
   const videoPresentation = new VideoPresentation($("stage-pv"), mediaGeometry, error => fail(error), videoFrameReady);
   let renderedSecond = 0;
   let introVideoSecond = 0;
+  let rafNow = 0;
+  let pendingVideoSync = false;
   let coverState, coverPixelPointer = 0, coverPixelCapacity = 0;
   let coverPv, coverPvLoading;
   function createCoverPv(CoverPvFrames) {
@@ -147,20 +149,26 @@ export function createPlayerEngine(view) {
     emit("coverChanged", result);
   };
   window.addEventListener("keydown", event => {
-    if (!ready || !document.body.classList.contains("cover-view") || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (!ready || !hasNative("miacode_cover_state") || !hasNative("miacode_cover_command") || !document.body.classList.contains("cover-view") || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     const state = exportCall("miacode_cover_state");
     if (state.layout.layers.find(layer => layer.key === state.activeLayerKey)?.kind !== "chartFrame") return;
     if (event.code === "Space") { if (!event.repeat) coverKeyCommand("cover.toggleActiveLayerPlayback"); }
     else if (["ArrowLeft", "ArrowRight"].includes(event.key)) { if (!event.repeat) { coverSeeking = true; coverKeyCommand("cover.beginActiveLayerKeySeek", { direction: event.key === "ArrowLeft" ? -1 : 1 }); } }
     else return;
     event.preventDefault(); event.stopImmediatePropagation();
-  }, true);
+  }, { capture: true, signal: lifetime.signal });
   window.addEventListener("keyup", event => {
-    if (coverSeeking && ["ArrowLeft", "ArrowRight"].includes(event.key)) { coverSeeking = false; coverKeyCommand("cover.endActiveLayerKeySeek"); }
-  }, true);
+    if (coverSeeking && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+      coverSeeking = false;
+      if (hasNative("miacode_cover_command")) coverKeyCommand("cover.endActiveLayerKeySeek");
+    }
+  }, { capture: true, signal: lifetime.signal });
   window.addEventListener("blur", () => {
-    if (coverSeeking) { coverSeeking = false; coverKeyCommand("cover.endActiveLayerKeySeek"); }
-  });
+    if (coverSeeking) {
+      coverSeeking = false;
+      if (hasNative("miacode_cover_command")) coverKeyCommand("cover.endActiveLayerKeySeek");
+    }
+  }, { signal: lifetime.signal });
   window.addEventListener("keydown", event => {
     if (!chart || event.isComposing) return;
     const input = shortcutInput(event);
@@ -175,11 +183,11 @@ export function createPlayerEngine(view) {
       heldShortcut = { id, key: input.key };
     }
     emit("shortcutInput", { id, phase: "keydown" });
-  }, true);
+  }, { capture: true, signal: lifetime.signal });
   window.addEventListener("keyup", event => {
     if (heldShortcut?.key === shortcutInput(event).key) releaseShortcut();
-  }, true);
-  window.addEventListener("blur", releaseShortcut);
+  }, { capture: true, signal: lifetime.signal });
+  window.addEventListener("blur", releaseShortcut, { signal: lifetime.signal });
   const performanceTransport = new PerformanceTransport({
     publish: (report) => emit("performance", report),
   });
@@ -347,11 +355,11 @@ export function createPlayerEngine(view) {
   document.addEventListener("keyup", event => {
     if (event.key === "Control" && ready && lastTouchPoint && hasNative("miacode_touch_pointer"))
       call("miacode_touch_pointer", "string", ["string"], [JSON.stringify({ ...lastTouchPoint, phase: "leave", ctrl: false })]);
-  });
+  }, { signal: lifetime.signal });
   window.addEventListener("blur", () => {
     if (ready && lastTouchPoint && hasNative("miacode_touch_pointer"))
       call("miacode_touch_pointer", "string", ["string"], [JSON.stringify({ ...lastTouchPoint, phase: "leave", ctrl: false })]);
-  });
+  }, { signal: lifetime.signal });
 
   const boot = (async () => {
     const resolution = resolutionFromSearch(location.search);
@@ -415,7 +423,10 @@ export function createPlayerEngine(view) {
     module.onPreviewFrame = (now, renderStarted, second) => {
       renderedSecond = introAudition ? introVideoSecond : second;
       // Paused updates have no subsequent frame to retry a rate-limited draw.
-      presentVideo(now, !(exportPreview?.playing || introAudition?.playing || audio?.playing));
+      const targetSecond = exportPreview ? exportPreview.mediaSecond ?? 0 : introAudition ? introVideoSecond : audio?.currentSecond() ?? second;
+      const forceDraw = !(exportPreview?.playing || introAudition?.playing || audio?.playing) || pendingVideoSync;
+      presentVideo(now, forceDraw);
+      if (pendingVideoSync && Math.abs(second - targetSecond) <= 0.05) pendingVideoSync = false;
       if (!playbackDiagnostics.enabled || !(exportPreview?.playing || introAudition?.playing || audio?.playing)) {
         lastPresentation = undefined;
         return;
@@ -444,6 +455,7 @@ export function createPlayerEngine(view) {
   // Keep startup rejection handled before the first host/file message arrives.
   void boot.catch(() => {});
 
+  let hudFontsSignaled = false;
   function ensureResourcePack(name, signal = lifetime.signal) {
     signal.throwIfAborted();
     let pending = resourcePacks.get(name);
@@ -452,7 +464,10 @@ export function createPlayerEngine(view) {
         const asset = runtimeAsset(identity, runtimeManifest, `miacode-${name}.rcc`);
         const bytes = await fetchRuntimeAsset(asset, lifetime.signal, name === "hud" ? "low" : "auto");
         registerRuntimeResource(module, bytes);
-        if (name === "hud") call("miacode_hud_fonts_ready", null, [], []);
+        if (name === "hud") {
+          hudFontsSignaled = true;
+          call("miacode_hud_fonts_ready", null, [], []);
+        }
         if (name === "skins") call("miacode_builtin_skins_ready", null, [], []);
       })().catch(error => {
         resourcePacks.delete(name);
@@ -468,13 +483,32 @@ export function createPlayerEngine(view) {
     });
   }
 
+  const HUD_AREA_FLAGS = [
+    ["timestamp", s => Boolean(s.showTimestamp)],
+    ["chart_info", s => Boolean(s.showChartInfoHud)],
+    ["object_stats", s => Boolean(s.showObjectStatsHud)],
+    ["debug_info", s => Boolean(s.showDebugInfo)],
+    ["center_display", s => Number(s.centerDisplay ?? 0) !== 0],
+  ];
+  function activeHudAreas(settings = {}) {
+    const merged = { ...appearance, ...settings };
+    return HUD_AREA_FLAGS.filter(([, enabled]) => enabled(merged)).map(([area]) => area);
+  }
   function usesHud(settings = {}) {
-    return ["showTimestamp", "showChartInfoHud", "showObjectStatsHud", "showDebugInfo"]
-      .some(key => settings[key] ?? appearance?.[key]);
+    return activeHudAreas(settings).length > 0;
   }
 
   function loadHudFonts() {
-    if (!usesHud()) return;
+    const areas = activeHudAreas();
+    if (!areas.length) return;
+    const fontPaths = appearance?.hudFontPaths ?? {};
+    if (areas.every(area => typeof fontPaths[area] === "string" && fontPaths[area].trim().length > 0)) {
+      if (!hudFontsSignaled && ready) {
+        hudFontsSignaled = true;
+        call("miacode_hud_fonts_ready", null, [], []);
+      }
+      return;
+    }
     void ensureResourcePack("hud").catch(error => {
       if (!disposed) emit("error", { code: "HUD_RESOURCE_FAILED", message: error.message });
     });
@@ -536,11 +570,20 @@ export function createPlayerEngine(view) {
         video.pause();
       }
       if (video.src && !hidePv) {
+        pendingVideoSync = true;
         await videoPresentation.ready(audio.offset, signal);
-        if (renderedSecond === audio.currentSecond()) await presentVideo(performance.now(), true);
+        if (pendingVideoSync) {
+          await presentVideo(rafNow || performance.now(), true);
+          pendingVideoSync = false;
+        }
       }
       if (request !== playbackRequest || disposed) return;
-      audio.start();
+      const immediateVideo = Boolean(video.src && !hidePv && !performanceOptions.videoDecodePrefersSoftware && !video.ended);
+      audio.start(immediateVideo ? audio.context.currentTime + 0.005 : undefined);
+      if (immediateVideo) {
+        video.playbackRate = playback.rate;
+        void video.play().catch(() => {});
+      }
       call("miacode_set_playing", null, ["number"], [1]);
       playbackDiagnostics.setEnabled(diagnostics.enabled);
       status("");
@@ -564,11 +607,13 @@ export function createPlayerEngine(view) {
     if (exportPreview) { exportPreview.seek(second); updateTransport(); return; }
     audio.seek(second);
     call("miacode_seek", null, ["number"], [audio.offset]);
+    if (video.src) pendingVideoSync = true;
     if (video.src && !performanceOptions.videoDecodePrefersSoftware) positionVideo(audio.offset);
     updateTransport();
   }
   function clearInput() {
     videoPresentation.clear();
+    pendingVideoSync = false;
     releaseShortcut();
     latency.onPage = false; analyzedTrack = null;
     playbackDiagnostics.setEnabled(false);
@@ -585,7 +630,7 @@ export function createPlayerEngine(view) {
     loadedCover = undefined;
     loadedAudioResource = undefined;
     view.chart?.(null);
-    updateTransport();
+    if (!disposed) updateTransport();
     if (module) {
       clearWaveform();
       if (hasNative("miacode_latency_samples"))
@@ -776,7 +821,14 @@ export function createPlayerEngine(view) {
       signal,
       measure,
       (blob, videoSignal) =>
-        measure("videoReady", async () => { videoUrl = await prepareVideo(blob, videoSignal); }),
+        measure("videoReady", async () => {
+          const preparedUrl = await prepareVideo(blob, videoSignal);
+          if (token !== generation || disposed) {
+            if (preparedUrl) URL.revokeObjectURL(preparedUrl);
+            return;
+          }
+          videoUrl = preparedUrl;
+        }),
     );
     const videoReady = prepared.video;
     // Parsing can fail before the concurrently buffered video is awaited.
@@ -817,6 +869,7 @@ export function createPlayerEngine(view) {
     const decoder = await videoPresentation.prepare(videoBlob);
     if (token !== generation) { decoder?.close(); return; }
     videoPresentation.commit(video, videoBlob, decoder);
+    videoPresentation.setRate(introAudition ? 1 : playback.rate);
     if (videoBlob) {
       call("miacode_external_video", null, ["number"], [Number(!hidePv)]);
       video.hidden = hidePv;
@@ -1012,9 +1065,19 @@ export function createPlayerEngine(view) {
   }
   async function setResources(changes) {
     if (!JSON.parse(call("miacode_document", "string", [], [])).hasDocument) throw new Error("Open a document before replacing media");
-    const controller = new AbortController(), { signal } = controller;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([lifetime.signal, controller.signal]);
     if ("video" in changes) mediaCache.resetVideoTimeout();
     let nextTrack = audio.track, nextCover = loadedCover, nextVideo, nextVideoUrl, nextVideoBlob, nextDecoder;
+    const releaseStagedVideo = () => {
+      nextDecoder?.close();
+      nextDecoder = null;
+      if (nextVideoUrl) {
+        nextVideo?.pause(); nextVideo?.removeAttribute("src"); nextVideo?.load();
+        URL.revokeObjectURL(nextVideoUrl);
+        nextVideoUrl = null;
+      }
+    };
     const tasks = Object.entries(changes).map(async ([kind, resource]) => {
       try {
         if (kind === "audio") nextTrack = resource ? await audio.context.decodeAudioData(await bytes(resource, signal)) : null;
@@ -1039,16 +1102,16 @@ export function createPlayerEngine(view) {
     try { await Promise.all(tasks); }
     catch (error) {
       await Promise.allSettled(tasks);
-      nextDecoder?.close();
-      if (nextVideoUrl) { nextVideo.pause(); nextVideo.removeAttribute("src"); nextVideo.load(); URL.revokeObjectURL(nextVideoUrl); }
+      releaseStagedVideo();
       throw error;
     }
+    if (disposed || lifetime.signal.aborted) { releaseStagedVideo(); throw lifetime.signal.reason ?? new DOMException("播放器关闭", "AbortError"); }
     try { if ("cover" in changes) await setBackground(nextCover); }
     catch (error) {
-      nextDecoder?.close();
-      if (nextVideoUrl) { nextVideo.pause(); nextVideo.removeAttribute("src"); nextVideo.load(); URL.revokeObjectURL(nextVideoUrl); }
+      releaseStagedVideo();
       throw error;
     }
+    if (disposed || lifetime.signal.aborted) { releaseStagedVideo(); throw lifetime.signal.reason ?? new DOMException("播放器关闭", "AbortError"); }
     const playing = audio.playing, second = audio.currentSecond();
     pause();
     const request = playbackRequest;
@@ -1062,10 +1125,12 @@ export function createPlayerEngine(view) {
       videoUrl = nextVideoUrl;
       if (nextVideo) { video.replaceWith(nextVideo); video = nextVideo; }
       videoPresentation.commit(video, nextVideoBlob, nextDecoder);
+      videoPresentation.setRate(introAudition ? 1 : playback.rate);
     }
     video.hidden = hidePv || !video.src;
     if (video.src && !hidePv) call("miacode_external_video", null, ["number"], [1]);
     else await setBackground(loadedCover);
+    if (disposed || lifetime.signal.aborted) throw lifetime.signal.reason ?? new DOMException("播放器关闭", "AbortError");
     audio.duration = Math.max(chart?.duration ?? 0, nextTrack?.duration ?? 0);
     playback.exportStartSeconds = Math.min(playback.exportStartSeconds, audio.duration);
     playback.exportEndSeconds = Math.max(playback.exportStartSeconds, Math.min(playback.exportEndSeconds, audio.duration));
@@ -1076,17 +1141,19 @@ export function createPlayerEngine(view) {
     mediaCache.clear();
     emit("playbackChanged", { ...playback }); updateTransport();
     if (latency.onPage) await setLatency({});
+    if (disposed || lifetime.signal.aborted) throw lifetime.signal.reason ?? new DOMException("播放器关闭", "AbortError");
     if (!chart) {
       const doc = JSON.parse(call("miacode_document", "string", [], []));
       if (doc.activeDifficultyId > 0) await documentCommand({ id: "document.selectDifficulty", args: { difficulty: doc.activeDifficultyId } });
     }
+    if (disposed || lifetime.signal.aborted) throw lifetime.signal.reason ?? new DOMException("播放器关闭", "AbortError");
     if (playing && chart && request === playbackRequest) await play();
     return previewState();
   }
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) pause();
-  });
+  }, { signal: lifetime.signal });
   function render(now) {
     if (ready && now - fpsSampleTime >= 1000) {
       const frames = call("miacode_frame_count", "number", [], []);
@@ -1124,34 +1191,44 @@ export function createPlayerEngine(view) {
       }
     });
   }
-  function videoFollowsScene() {
+  function videoRates() {
     const canvasRate = frameLimiter.maxFps === "unlimited" ? Infinity : frameLimiter.maxFps;
     const videoRate = videoPresentation.limiter.maxFps === "unlimited" ? Infinity : videoPresentation.limiter.maxFps;
+    return { canvasRate, videoRate };
+  }
+  function videoFollowsScene() {
+    const { canvasRate, videoRate } = videoRates();
     return canvasRate >= videoRate;
   }
   function presentVideo(now, force = false) {
     if (!ready || disposed || exportJob?.running) return;
-    const second = exportPreview ? exportPreview.mediaSecond ?? 0 : introAudition ? introVideoSecond : videoFollowsScene() ? renderedSecond : audio?.currentSecond() ?? 0;
-    return videoPresentation.tick(now, second,
+    const { canvasRate, videoRate } = videoRates();
+    const skipLimiter = canvasRate <= videoRate;
+    const timestamp = skipLimiter || !rafNow ? now : rafNow;
+    const second = exportPreview ? exportPreview.mediaSecond ?? 0 : introAudition ? introVideoSecond : (pendingVideoSync || !videoFollowsScene()) ? audio?.currentSecond() ?? 0 : renderedSecond;
+    return videoPresentation.tick(timestamp, second,
       Boolean(video.src && !video.hidden && !document.body.classList.contains("cover-view")), WIDTH, HEIGHT, force,
-      introAudition ? 1 : playback.rate);
+      introAudition ? 1 : playback.rate, skipLimiter);
   }
   function videoFrameReady() {
     if (!ready || disposed) return;
     const playing = exportPreview?.playing || introAudition?.playing || audio?.playing;
     const second = exportPreview ? exportPreview.mediaSecond ?? 0 : introAudition ? introVideoSecond : audio?.currentSecond() ?? 0;
-    if (!videoFollowsScene() || !playing && (exportPreview || renderedSecond === second)) presentVideo(performance.now(), !playing);
+    if (!videoFollowsScene() || !playing && (exportPreview || !pendingVideoSync && renderedSecond === second))
+      presentVideo(rafNow || performance.now(), !playing);
   }
   function frame(now) {
+    rafNow = now;
     try {
       if (ready && chart && video.src && !performanceOptions.videoDecodePrefersSoftware && !introAudition && !exportPreview) {
+        const preStart = audio.playing && audio.context.currentTime < audio.startedAt && !hidePv && !video.ended;
         const playing = audio.playing && audio.context.currentTime >= audio.startedAt && !hidePv && !video.ended;
-        if (playing && video.paused) void video.play().catch(() => {});
-        else if (!playing && !video.paused) video.pause();
-        // Decode ahead by half a 60 Hz frame; presentation selects the rendered scene time.
-        const decodeSecond = audio.currentSecond() + (playing ? playback.rate / 120 : 0);
-        if (!hidePv && synchronizeVideoClock(video, decodeSecond, playback.rate, playing)) {
-          videoPresentation.beginSeek();
+        if (playing && video.paused && !video.seeking) void video.play().catch(() => {});
+        else if ((!audio.playing || hidePv || video.ended) && !video.paused) video.pause();
+        // Cancel rVFC's ~1-frame lookahead at <=1x so the 3-frame buffer stays centered on the rendered frame.
+        const lead = playing ? (playback.rate <= 1 ? (1 - playback.rate) / 120 : playback.rate / 120) : 0;
+        const decodeSecond = audio.currentSecond() + lead;
+        if (!preStart && !hidePv && synchronizeVideoClock(video, decodeSecond, playback.rate, playing)) {
           playbackDiagnostics.count("videoResyncs");
         }
       }
@@ -1179,6 +1256,7 @@ export function createPlayerEngine(view) {
     abort?.abort();
     introAudition?.destroy(); introAudition = null;
     exportPreview?.destroy(); exportPreview = null;
+    exportSoundBytes.clear();
     mediaCache.clear(); coverPv?.clear();
     if (coverPixelPointer) module._free(coverPixelPointer);
     coverPixelPointer = 0; coverPixelCapacity = 0;
@@ -1280,6 +1358,7 @@ export function createPlayerEngine(view) {
     const saved=introSaved;introSaved=null;
     call("miacode_export_finish",null,[],[]);
     video.playbackRate=saved.videoRate;
+    videoPresentation.setRate(playback.rate);
     seek(saved.second);
     emit("introAuditionChanged",{active:false,playing:false,introAuditionLoop:false,elapsed:0,duration:0,introPvStartSeconds:0});
     if(saved.playing)await play();
@@ -1419,6 +1498,7 @@ export function createPlayerEngine(view) {
           plan=configureExportScene(settings,true);
         }
         introOptions=settings;introAudition.configure(plan,settings);
+        videoPresentation.setRate(1);
       }
       if("introAuditionLoop" in input)introAudition.introAuditionLoop=input.introAuditionLoop;
       if("elapsed" in input)introAudition.pause(input.elapsed%introAudition.plan.introAuditionSeconds);
@@ -1467,6 +1547,7 @@ export function createPlayerEngine(view) {
         catch(error){finish(error);}
       }),
       finish:async()=>{
+        if (disposed) return;
         module.onExportFrame=null;call("miacode_export_finish",null,[],[]);
         setSurfaceSize(saved.width,saved.height);
         exportCall("miacode_set_canvas_size",["number","number"],[saved.width,saved.height]);
@@ -1539,11 +1620,15 @@ export function createPlayerEngine(view) {
     seek: async second => {
       seek(second);
       if (video.src && !video.hidden) {
+        pendingVideoSync = true;
         const controller = seekPresentationAbort = new AbortController();
         const signal = AbortSignal.any([abort.signal, controller.signal]);
         try {
           await videoPresentation.ready(exportPreview?.mediaSecond ?? audio.offset, signal);
-          if (exportPreview || renderedSecond === audio.currentSecond()) await presentVideo(performance.now(), true);
+          if (pendingVideoSync) {
+            await presentVideo(rafNow || performance.now(), true);
+            pendingVideoSync = false;
+          }
         } catch (error) {
           if (!signal.aborted) throw error;
         } finally {
@@ -1759,12 +1844,31 @@ export function createPlayerEngine(view) {
       return { hidePv };
     },
     setPlayback: changes => {
+      const previousRate = playback.rate;
       const result = playbackSettings(playback, changes, audio?.duration ?? 0);
-      if (audio && result.rate !== playback.rate) {
-        if (exportPreview) void exportPreview.setRate(result.rate); else audio.setRate(result.rate);
+      const rateChanged = Boolean(audio && result.rate !== previousRate);
+      if (rateChanged) {
+        if (exportPreview) void exportPreview.setRate(result.rate);
+        else if (audio.playing && !introAudition && video.src && !hidePv && !performanceOptions.videoDecodePrefersSoftware && !video.ended) {
+          audio.pause();
+          audio.rate = result.rate;
+          video.playbackRate = result.rate;
+          videoPresentation.setRate(result.rate);
+          let alignedSeek = false;
+          if (result.rate < previousRate || Math.abs(video.currentTime - audio.offset) > .03) {
+            positionVideo(audio.offset);
+            pendingVideoSync = true;
+            alignedSeek = true;
+          }
+          audio.start(audio.context.currentTime + .005);
+          if (!alignedSeek) void video.play().catch(() => {});
+        } else {
+          audio.setRate(result.rate);
+        }
       }
       playback = result;
       video.playbackRate = result.rate;
+      videoPresentation.setRate(introAudition ? 1 : result.rate);
       if (exportPreview) exportPreview.setRange(result.rangePlaybackEnabled, result.exportStartSeconds, result.exportEndSeconds);
       else if (result.rangePlaybackEnabled && audio && (audio.offset < result.exportStartSeconds || audio.offset > result.exportEndSeconds))
         seek(result.exportStartSeconds);
@@ -1811,17 +1915,22 @@ export function createPlayerEngine(view) {
       return result;
     },
     setSettings: (settings) => {
+      const filtered = identity?.product === "preview"
+        ? Object.fromEntries(Object.entries(settings).filter(([key]) =>
+          key !== "touchPadAuthoringShortcut" && key !== "touchPadAuthoringContext"))
+        : settings;
+      if (!Object.keys(filtered).length) return appearance;
       const result = JSON.parse(
         call(
           "miacode_set_settings",
           "string",
-          ["string"], [JSON.stringify(settings)],
+          ["string"], [JSON.stringify(filtered)],
         ),
       );
       if (!result.error) {
         appearance = result;
         fpsBadge.hidden = !appearance.showDebugInfo;
-        if (chart || settings.showDebugInfo) loadHudFonts();
+        if (chart || usesHud(filtered)) loadHudFonts();
         if (exportPreviewSaved) exportPreviewSaved.settings = result;
         if (exportPreview) { exportPreview.lastFrame = null; exportPreview.tick(); }
         videoPresentation.invalidatePlacement();

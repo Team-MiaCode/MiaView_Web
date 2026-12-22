@@ -11,6 +11,8 @@ export interface UrlResource {
   contentType?: string;
   byteSize?: number;
   sha256?: string;
+  cacheScope?: string;
+  expiresAt?: string;
 }
 export type Resource = string | Blob | UrlResource;
 export interface ChartInput {

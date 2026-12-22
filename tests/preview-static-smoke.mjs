@@ -68,6 +68,7 @@ async function mount(page, origin, controls, hud, withMedia) {
       const enabled = hud === "on";
       await preview.setSettings({
         showTimestamp: enabled, showChartInfoHud: enabled, showObjectStatsHud: enabled, showDebugInfo: false,
+        centerDisplay: hud === "center" ? 1 : 0,
       });
     }
     const files = { maidata: chart, difficulty: 5 };
@@ -307,7 +308,7 @@ try {
   } finally { await probe.close(); }
   await exerciseEntry(origin, "/index.html", "#maidata");
   report.entry = "pass";
-  for (const [controls, hud] of [[true, "default"], [false, "off"], [false, "on"]]) {
+  for (const [controls, hud] of [[true, "default"], [false, "off"], [false, "center"], [false, "on"]]) {
     report.sdk.push(await exerciseSdk(origin, controls, hud));
     console.log(name, JSON.stringify(report.sdk.at(-1)));
   }

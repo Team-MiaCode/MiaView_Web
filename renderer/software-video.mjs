@@ -102,8 +102,10 @@ export class SoftwareVideoFrames {
     if (this.closeTask) return this.closeTask;
     this.closed = true;
     const closingCursor = this.releaseCursor();
+    const releaseCanvas = () => { this.canvas.width = this.canvas.height = 0; };
     if (this.queuedReads === 0) {
       this.releaseFrames();
+      releaseCanvas();
       if (!closingCursor) {
         this.input.dispose();
         this.closeTask = Promise.resolve();
@@ -117,6 +119,7 @@ export class SoftwareVideoFrames {
       const remainingCursor = this.releaseCursor();
       if (remainingCursor) await remainingCursor;
       this.releaseFrames();
+      releaseCanvas();
       this.input.dispose();
     })();
     return this.closeTask;
