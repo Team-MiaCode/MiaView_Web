@@ -10,6 +10,7 @@ import { bundlePreviewVideo, compressPreviewSounds, isEditorRuntimePath } from "
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const runtime = process.argv.includes("--runtime");
+const allowEditorRuntime = process.argv.includes("--allow-editor-runtime");
 const previewRuntimeOption = process.argv.find(arg => arg.startsWith("--preview-runtime="));
 const previewRuntimeArg = previewRuntimeOption?.slice(18);
 if (previewRuntimeOption !== undefined && !previewRuntimeArg?.trim())
@@ -21,6 +22,17 @@ if (outputOption !== undefined && !outputArg?.trim())
   throw new Error("--output requires a non-empty directory path");
 const output = resolve(root, outputArg ?? "build-devtools/products");
 if (existsSync(output)) throw new Error(`Use an empty product output directory: ${output}`);
+if (runtime) {
+  if (!previewRuntime && !allowEditorRuntime)
+    throw new Error("Packaging preview with --runtime requires --preview-runtime=<dir> (or explicit --allow-editor-runtime)");
+  const dirtyCheck = spawnSync("git", ["-C", "vendor/MiaCode", "status", "--porcelain", "--untracked-files=no"], {
+    cwd: root, encoding: "utf8",
+  });
+  if (dirtyCheck.status !== 0)
+    throw new Error(dirtyCheck.stderr || "Initialize vendor/MiaCode before syncing runtime products");
+  if (dirtyCheck.stdout.trim() !== "")
+    throw new Error("vendor/MiaCode has uncommitted tracked changes; commit or revert before syncing runtime products");
+}
 const generated = new Set(["miacode-preview.js", "miacode-preview.wasm", "miacode-analysis.js", "miacode-analysis.wasm", "qtloader.js", "theme.css", "build-identity.json", "artifact-manifest.json", "LICENSE", "LICENSE_SCOPE.md", "THIRD_PARTY_NOTICES.md", "sfx", ...runtimeResourceFiles]);
 const rootOnly = new Set(["scripts/sync-products.mjs", "tests/editor-template-smoke.mjs", "tests/products-smoke.mjs", "tests/product-closure.mjs", "tests/product-builds.mjs"]);
 const configuration = sourcePin(root);

@@ -192,7 +192,7 @@ node scripts/build-sdk-preview-demo.mjs build-devtools/products-phase2/preview b
 - **初始提交改动（`5b1a95e`，共 14 个文件）**：`native/CMakeLists.txt`、`native/browser-host.cpp`、`native/document-bridge.cpp`、`native/preferences-bridge.h`、`native/preferences-bridge.cpp`、`native/build.mjs`、`native/artifacts.mjs`、`renderer/player-engine.mjs`、`scripts/build-identity.mjs`、`scripts/sync-products.mjs`、`scripts/sync-theme.mjs`、`scripts/verify.mjs`、`tests/product-closure.mjs`、`tests/preview-static-smoke.mjs`。
 - **后续收口状态**：
   1. 已将 `--preview-only` 构建流程接入 `.github/workflows/web.yml`（`b09d6d4`），并在本轮补齐跨分支兼容性检查与 `deploy-pages` 对 `lightweight-preview-acceptance` 的门禁依赖。
-  2. Linux `functional-acceptance (firefox)` 在 `b09d6d4`（Run `49331134262`）与 `ef56959`（Run `49327392237`）仍出现间歇性失败，需结合认证日志或重跑继续追踪。
+  2. Linux `functional-acceptance (firefox)` 在 `b09d6d4`（Run `49331134262`）与 `ef56959`（Run `49327392237`）曾出现间歇性失败；经 `9a70481`（加固软解关闭竞态与纯预览隔离命令）与 `f6f01ab`（跨分支兼容与部署门禁）推送后，Run `50980401399` 全数通过，同期 `origin/main` Run `50977658203` 亦全部通过。
 
 ## 阶段一 CI 失败补查
 

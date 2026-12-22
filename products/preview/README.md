@@ -14,15 +14,17 @@
 npm ci
 node scripts/initialize-source.mjs
 node scripts/fetch-runtime.mjs https://team-miacode.github.io/MiaView_Web/feature/preview/renderer/
-npm run check:source
+npm run check
 npm run dev
 ```
 
-工具链版本见 `native/toolchain.json`，Qt 安装脚本为 `scripts/install-qt.py`。若需从主仓库打包带纯预览原生运行时的独立产物，请在主仓库运行 `npm run build:native:preview`，再执行 `npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime`。本独立预览包仅保留 `npm run build:native`（未包含 `build:native:preview`），源码构建默认产出完整编辑器运行时；在独立包目录中使用轻量运行时请直接通过 `fetch-runtime.mjs` 拉取预编译产物。预编译运行时按上游与 native 输入哈希核对。
+未初始化 `vendor/MiaCode` 子模块时请使用 `npm run check` 校验运行时文件哈希与清单（无需子模块）；已初始化并锁定子模块时可改用 `npm run check:source` 做完整上游溯源校验。
+
+工具链版本见 `native/toolchain.json`，Qt 安装脚本为 `scripts/install-qt.py`。若需从主仓库打包带纯预览原生运行时的独立产物，请在主仓库运行 `npm run build:native:preview`，再执行 `npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime`。本独立预览包仅保留 `npm run build:native`（未包含 `build:native:preview`），源码构建默认产出完整编辑器运行时；在独立包目录中使用轻量运行时请直接通过 `fetch-runtime.mjs` 拉取预编译产物（支持 `--output=<dir>` 写入指定目录）。预编译运行时按上游与 native 输入哈希核对；主仓库拒绝用 `runtime:fetch` 将 `preview` 运行时覆写到默认 `renderer/`。
 
 ## 嵌入网页
 
-将同一发行产物的 `sdk/`、`renderer/`、`ui/` 和 `services/` 一起复制到宿主的静态前缀，例如 `/miaview/`。宿主通过 HTTP(S) 导入 `/miaview/sdk/index.mjs`，无需打包插件。静态服务器应使用 JavaScript 和 WebAssembly 的标准 MIME 类型。可直接部署 `miaview-sdk-preview-demo` 整个目录，访问根路径 `index.html` 或 `examples/sdk-preview/index.html`。页面左侧接收外部谱面、音乐、封面及 PV，右侧挂载同一份 SDK。React 组件和外部宿主适配器见仓库中的 `examples/react-preview.jsx` 与 `examples/chart-website-adapter.mjs`。
+将同一发行产物的 `sdk/`、`renderer/`、`ui/` 和 `services/` 一起复制到宿主的静态前缀，例如 `/miaview/`。宿主通过 HTTP(S) 导入 `/miaview/sdk/index.mjs`，无需打包插件。静态服务器应使用 JavaScript 和 WebAssembly 的标准 MIME 类型；GitHub Pages 等不支持自定义 `.br` 侧车响应头的托管平台会回退为动态 gzip 或原始传输。跨域嵌入时，静态服务器需为 `sdk/*.mjs` 与相关模块配置 `Access-Control-Allow-Origin`，外部媒体服务器也需允许渲染器来源发起 `fetch` 与媒体读取。可直接部署 `miaview-sdk-preview-demo` 整个目录，访问根路径 `index.html` 或 `examples/sdk-preview/index.html`。页面左侧接收外部谱面、音乐、封面及 PV，右侧挂载同一份 SDK。React 组件和外部宿主适配器见仓库中的 `examples/react-preview.jsx` 与 `examples/chart-website-adapter.mjs`。
 
 ```html
 <div id="preview" style="height:min(70dvh, 100vw * 865 / 741)"></div>

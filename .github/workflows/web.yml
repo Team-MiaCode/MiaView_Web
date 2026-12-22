@@ -324,23 +324,22 @@ jobs:
       - run: npm run check:repo && npm test && npm run build:native && npm run check:source
       - name: Package alternate Pages
         run: |
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
+          status=$(node -e 'const s = JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).scripts ?? {}; if (s["build:native:preview"] && s["build:preview-static"]) console.log("preview-only"); else if (s["build:preview-static"]) console.log("legacy"); else console.log("missing");')
+          if [ "$status" = preview-only ]; then
             npm ci
-            legacy_preview=""
-            if node -e 'process.exit(Boolean(JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).scripts?.["build:native:preview"]) ? 0 : 1)'; then
-              npm run build:native:preview
-              npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime
-            else
-              npm run sync:products -- --runtime
-              legacy_preview=1
-            fi
+            npm run build:native:preview
+            npm run sync:products -- --runtime --preview-runtime=build-devtools/preview-runtime
             npm run build:preview-static
             npm run build:pages -- build-devtools/pages build-devtools/preview-static
-            if [ -n "$legacy_preview" ]; then
-              printf '%s\n' legacy > build-devtools/pages/legacy-preview-runtime.txt
-            fi
+          elif [ "$status" = legacy ]; then
+            npm ci
+            npm run sync:products -- --runtime
+            npm run build:preview-static
+            npm run build:pages -- build-devtools/pages build-devtools/preview-static
+            printf '%s\n' legacy > build-devtools/pages/legacy-preview-runtime.txt
           else
-            npm run build:pages -- build-devtools/pages
+            echo "Checkout branch must define build:preview-static" >&2
+            exit 1
           fi
       - run: git rev-parse HEAD > build-devtools/pages/source-revision.txt
       - uses: actions/upload-artifact@v4
@@ -368,20 +367,55 @@ jobs:
             if (!Number.isSafeInteger(run_id) || run_id <= 0) throw new Error('Invalid main workflow run');
             const request = { ...context.repo, run_id };
             const { data: run } = await github.rest.actions.getWorkflowRun(request);
-            if (run.head_branch !== 'main' || !['push', 'workflow_dispatch'].includes(run.event) ||
+            if (run.path !== '.github/workflows/web.yml' || run.head_branch !== 'main' ||
+                !['push', 'workflow_dispatch'].includes(run.event) || run.status !== 'completed' ||
                 run.head_repository?.full_name !== context.payload.repository.full_name)
-              throw new Error('Pages artifact must originate from this repository main branch');
+              throw new Error('Pages artifact must originate from a completed main branch Web preview run');
             const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({ ...request, filter: 'latest', per_page: 100 });
-            for (const name of ['source-checks', 'build-preview'])
+            for (const name of ['source-checks', 'build-preview', 'ui-acceptance', 'functional-acceptance (chromium)', 'functional-acceptance (firefox)'])
               if (!jobs.some(job => job.name === name && job.conclusion === 'success'))
                 throw new Error('Main validation must succeed before publication: ' + name);
+            const lightweightNames = [
+              'lightweight-preview-acceptance (chromium)',
+              'lightweight-preview-acceptance (firefox)',
+              'lightweight-preview-acceptance (webkit)',
+            ];
+            const hasLightweight = jobs.some(job => job.name.startsWith('lightweight-preview-acceptance'));
+            const lightweightPassed = lightweightNames.every(name =>
+              jobs.some(job => job.name === name && job.conclusion === 'success'));
             core.setOutput('sha', run.head_sha);
+            core.setOutput('has_lightweight_jobs', String(hasLightweight));
+            core.setOutput('lightweight_passed', String(lightweightPassed));
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.main_run_id }}
           name: miaview-pages
           path: build-devtools/pages
+      - name: Verify reused main preview runtime and acceptance
+        env:
+          HAS_LIGHTWEIGHT_JOBS: ${{ steps.source.outputs.has_lightweight_jobs }}
+          LIGHTWEIGHT_PASSED: ${{ steps.source.outputs.lightweight_passed }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const identityPath = "build-devtools/pages/preview/renderer/build-identity.json";
+            if (!fs.existsSync(identityPath))
+              throw new Error("Reused main Pages artifact is missing preview/renderer/build-identity.json");
+            const identity = JSON.parse(fs.readFileSync(identityPath, "utf8"));
+            if (identity.product !== "preview")
+              throw new Error("Reused main preview identity must have product=preview");
+            const hasLightweight = process.env.HAS_LIGHTWEIGHT_JOBS === "true";
+            const lightweightPassed = process.env.LIGHTWEIGHT_PASSED === "true";
+            if (identity.nativeBuildProfile === "preview-only" || hasLightweight) {
+              if (!lightweightPassed)
+                throw new Error("All three lightweight-preview-acceptance jobs must succeed for this main run");
+            } else if (identity.nativeBuildProfile === undefined) {
+              fs.writeFileSync("build-devtools/pages/legacy-preview-runtime.txt", "legacy\n");
+            } else {
+              throw new Error("Invalid main preview nativeBuildProfile: " + identity.nativeBuildProfile);
+            }
+          '
       - env:
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: printf '%s\n' "$SOURCE_SHA" > build-devtools/pages/source-revision.txt
@@ -427,7 +461,7 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             MAIN_SHA="$CURRENT_SHA" FEATURE_SHA="$alternate_sha" ALLOW_LEGACY_FEATURE_PREVIEW="$allow_legacy" node scripts/compose-pages.mjs build-devtools/current build-devtools/alternate build-devtools/deploy
           else
-            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/deploy
+            MAIN_SHA="$alternate_sha" FEATURE_SHA="$CURRENT_SHA" ALLOW_LEGACY_MAIN_PREVIEW="$allow_legacy" node scripts/compose-pages.mjs build-devtools/alternate build-devtools/current build-devtools/deploy
           fi
       - uses: actions/upload-pages-artifact@v4
         with:
@@ -435,7 +469,7 @@ jobs:
 
   prepare-verified-pages:
     needs: source-checks
-    if: github.event_name == 'workflow_dispatch' && inputs.editor_run_id != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.editor_run_id != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev')
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -467,14 +501,17 @@ jobs:
               const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
                 ...context.repo, run_id, filter: 'latest', per_page: 100,
               });
-              for (const name of ['source-checks', 'build-preview', 'prepare-pages', 'ui-acceptance', 'functional-acceptance (chromium)'])
+              for (const name of [
+                'source-checks', 'build-preview', 'prepare-pages', 'ui-acceptance', 'functional-acceptance (chromium)',
+                'lightweight-preview-acceptance (chromium)', 'lightweight-preview-acceptance (firefox)', 'lightweight-preview-acceptance (webkit)',
+              ])
                 if (!jobs.some(job => job.name === name && job.conclusion === 'success'))
                   throw new Error('Required editor validation: ' + name);
-              const failures = jobs.filter(job => job.conclusion === 'failure');
-              if (failures.length !== 1 || failures[0].name !== 'functional-acceptance (firefox)')
+              const nonPassing = jobs.filter(job => !['success', 'skipped'].includes(job.conclusion));
+              if (nonPassing.length !== 1 || nonPassing[0].name !== 'functional-acceptance (firefox)' || nonPassing[0].conclusion !== 'failure')
                 throw new Error('Manual publication requires an isolated Firefox acceptance crash');
               const { data } = await github.request('GET /repos/{owner}/{repo}/actions/jobs/{job_id}/logs', {
-                ...context.repo, job_id: failures[0].id,
+                ...context.repo, job_id: nonPassing[0].id,
               });
               const logs = Buffer.from(data).toString('utf8');
               if (!/AssertionError \[ERR_ASSERTION\]: [a-z-]+-software:/.test(logs))
@@ -526,7 +563,11 @@ jobs:
             echo "The validated deployment does not contain the current Main revision" >&2
             exit 1
           fi
-          MAIN_SHA="$MAIN_SHA" FEATURE_SHA="$FEATURE_SHA" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/deploy
+          allow_legacy_main=""
+          if ! git show "$MAIN_SHA:package.json" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0, "utf8")); process.exit(Boolean(d.scripts?.["build:native:preview"]) ? 0 : 1)'; then
+            allow_legacy_main=1
+          fi
+          MAIN_SHA="$MAIN_SHA" FEATURE_SHA="$FEATURE_SHA" ALLOW_LEGACY_MAIN_PREVIEW="$allow_legacy_main" node scripts/compose-pages.mjs build-devtools/published build-devtools/published/feature build-devtools/deploy
       - uses: actions/upload-pages-artifact@v4
         with:
           path: build-devtools/deploy
@@ -535,8 +576,7 @@ jobs:
     needs: [prepare-pages, prepare-verified-pages, ui-acceptance, functional-acceptance, lightweight-preview-acceptance]
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev' ||
-      (github.event_name == 'workflow_dispatch' && inputs.editor_run_id != '')) &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/WebEditorDev') &&
       (needs.prepare-verified-pages.result == 'success' ||
       (needs.prepare-pages.result == 'success' && needs.ui-acceptance.result == 'success' &&
       needs.functional-acceptance.result == 'success' && needs.lightweight-preview-acceptance.result == 'success'))
@@ -568,7 +608,10 @@ jobs:
           mkdir -p build-devtools/edgeone-pages
           tar -xf build-devtools/edgeone-artifact/artifact.tar -C build-devtools/edgeone-pages
           test -f build-devtools/edgeone-pages/deployment.json
+          test -f build-devtools/edgeone-pages/preview/index.html
+          test -f build-devtools/edgeone-pages/examples/sdk-preview/index.html
           test -f build-devtools/edgeone-pages/feature/preview/index.html
+          test -f build-devtools/edgeone-pages/feature/examples/sdk-preview/index.html
           test -f build-devtools/edgeone-pages/standalone-preview/examples/sdk-preview/index.html
 
       - uses: actions/checkout@v4
@@ -578,6 +621,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Verify both composed preview runtimes
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            for (const path of [
+              "build-devtools/edgeone-pages/preview/renderer/build-identity.json",
+              "build-devtools/edgeone-pages/feature/preview/renderer/build-identity.json",
+            ]) {
+              const id = JSON.parse(fs.readFileSync(path, "utf8"));
+              if (id.product !== "preview" || id.nativeBuildProfile === "editor")
+                throw new Error("Invalid composed preview identity at " + path + ": " + JSON.stringify(id));
+            }
+          '
       - name: Fit WASM assets to the EdgeOne size limit
         run: node deployment-source/scripts/prepare-edgeone-pages.mjs build-devtools/edgeone-pages
 
