@@ -85,3 +85,34 @@ test("sound effects onset threshold matches preview-product relative peak thresh
   assert.equal(result.length, 4800);
   assert.equal(result.getChannelData(0)[scaledOnset], 0.5);
 });
+
+test("sound effects trim full silent lead-in even when resampled onset deviates from onsetFrame", async () => {
+  const leadIn = 1203;
+  const decoded = buffer(4800 + leadIn + 500, 48000);
+  // Entire [0, leadIn) is silent; actual onset shifted far past onsetFrame=0 (simulating resampling).
+  decoded.getChannelData(0)[leadIn + 800] = 0.75;
+  const context = {
+    decodeAudioData: async () => decoded,
+    createBuffer: (_, length, rate) => buffer(length, rate),
+  };
+  const result = await decodeSoundEffect(context, null, { ...timing, onsetFrame: 0 });
+  assert.equal(result.length, 4800);
+  assert.equal(result.getChannelData(0)[800], 0.75);
+});
+
+test("sound effects handle half-trimmed 529-sample lead-in when full leadIn is non-silent", async () => {
+  const scale = 48000 / 44100;
+  const halfLead = Math.round(529 * scale);
+  const onsetFrame = 20;
+  const scaledOnset = Math.round(onsetFrame * scale);
+  const decoded = buffer(4800 + 1203 + 200, 48000);
+  // Audible sample exists inside [halfLead, 1203), so full 1203 lead-in must not be trimmed.
+  decoded.getChannelData(0)[halfLead + scaledOnset] = 0.5;
+  const context = {
+    decodeAudioData: async () => decoded,
+    createBuffer: (_, length, rate) => buffer(length, rate),
+  };
+  const result = await decodeSoundEffect(context, null, { ...timing, onsetFrame });
+  assert.equal(result.length, 4800);
+  assert.equal(result.getChannelData(0)[scaledOnset], 0.5);
+});

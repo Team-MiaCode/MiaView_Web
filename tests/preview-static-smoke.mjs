@@ -318,6 +318,7 @@ try {
   await exerciseEntry(demoOrigin, "/index.html", "#maidata", { demo: true, viewport: { width: 1366, height: 850 } });
   await exerciseEntry(demoOrigin, "/examples/sdk-preview/index.html", "#maidata", { demo: true, viewport: { width: 390, height: 850 } });
   report.demo = "pass";
+  console.log(name, "audio", JSON.stringify(report.audio));
   for (const row of report.audio) {
     assert.ok(Math.abs(row.onsetMs) < 5, "Unexpected onset shift: " + JSON.stringify(row));
     assert.ok(Math.abs(row.durationMs) < 10, "Unexpected decoded duration: " + JSON.stringify(row));

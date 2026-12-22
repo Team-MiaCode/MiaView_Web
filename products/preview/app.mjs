@@ -49,8 +49,7 @@ function selectProject(project) {
     loaded = true;
     difficulty.replaceChildren(...info.charts.map(chart => new Option(chart.label, String(chart.id))));
     difficulty.value = String(info.difficultyId);
-    enableDocumentControls(true);
-    status(info.title || project.label);
+    let mediaError = null;
     if (project.files) {
       const snapshot = await preview.getDocument();
       const resolved = resolveChartMedia(project.files, project.path, snapshot.metadataVideoPath);
@@ -60,9 +59,10 @@ function selectProject(project) {
       if ("cover" in resolved && resolved.cover !== project.chart.cover) updates.cover = resolved.cover;
       if (Object.keys(updates).length) {
         try { await preview.setResources(updates); }
-        catch (error) { report(error); }
+        catch (error) { mediaError = error; report(error); }
       }
     }
+    if (!mediaError) status(info.title || project.label);
   }).catch(report);
 }
 element("files").addEventListener("change", event => {
