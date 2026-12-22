@@ -6,10 +6,10 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器与实时预览系统，�
 
 | 入口 | 说明 | 在线地址 |
 | --- | --- | --- |
-| 播放器 SDK 接入站 | 在线试播示例谱面或本地谱面、切换难度与画幅、查阅完整 SDK 属性表（兼容旧入口 `/standalone-preview/examples/sdk-preview/index.html`） | [https://team-miacode.github.io/MiaView_Web/feature/examples/sdk-preview/index.html](https://team-miacode.github.io/MiaView_Web/feature/examples/sdk-preview/index.html) |
-| 独立播放器 | 轻量独立谱面预览页，仅含播放与本地文件载入 | [https://team-miacode.github.io/MiaView_Web/feature/preview/](https://team-miacode.github.io/MiaView_Web/feature/preview/) |
-| 完整版编辑器 | 含 Simai 编辑、时间轴、无理检测、封面制作与视频导出 | [https://team-miacode.github.io/MiaView_Web/feature/editor/](https://team-miacode.github.io/MiaView_Web/feature/editor/) |
-| 主站预览 | `main` 分支稳定版在线预览 | [https://team-miacode.github.io/MiaView_Web/](https://team-miacode.github.io/MiaView_Web/) |
+| 完整版编辑器 | 主站稳定版（`main` 分支），含 Simai 编辑、时间轴、无理检测、封面制作与视频导出（亦可访问 `/editor/`） | [https://team-miacode.github.io/MiaView_Web/](https://team-miacode.github.io/MiaView_Web/) |
+| 独立播放器 | 轻量纯预览谱面播放器，仅含播放与本地文件载入 | [https://team-miacode.github.io/MiaView_Web/preview/](https://team-miacode.github.io/MiaView_Web/preview/) |
+| 播放器 SDK 接入站 | 在线试播示例谱面或本地谱面、切换难度与画幅、查阅完整 SDK 属性表 | [https://team-miacode.github.io/MiaView_Web/examples/sdk-preview/index.html](https://team-miacode.github.io/MiaView_Web/examples/sdk-preview/index.html) |
+| 开发预览站 | `WebEditorDev` 分支最新开发预览（含 `/feature/editor/`、`/feature/preview/`、`/feature/examples/sdk-preview/`，兼容旧入口 `/standalone-preview/examples/sdk-preview/index.html`） | [https://team-miacode.github.io/MiaView_Web/feature/](https://team-miacode.github.io/MiaView_Web/feature/) |
 | 线上部署记录 | 查看各在线入口当前对应的提交号 | [https://team-miacode.github.io/MiaView_Web/deployment.json](https://team-miacode.github.io/MiaView_Web/deployment.json) |
 
 ![完整编辑器截图，包含 Simai 编辑区、时间轴与实时预览](.assets/editor-workbench.png)
@@ -23,7 +23,7 @@ MiaView Web 是面向 maimai 的 Simai 谱面编辑器与实时预览系统，�
 
 ## 下载与部署
 
-在 [Web preview 构建列表](https://github.com/Team-MiaCode/MiaView_Web/actions/workflows/web.yml?query=branch%3AWebEditorDev) 选择目标提交的成功运行，在 **Artifacts** 中下载（构建产物保留 14 天）：
+在 [Web preview 构建列表（`main`）](https://github.com/Team-MiaCode/MiaView_Web/actions/workflows/web.yml?query=branch%3Amain)（或 [开发分支 `WebEditorDev`](https://github.com/Team-MiaCode/MiaView_Web/actions/workflows/web.yml?query=branch%3AWebEditorDev)）选择目标提交的成功运行，在 **Artifacts** 中下载（构建产物保留 14 天）：
 
 | 产物 | 用途 |
 | --- | --- |
@@ -66,14 +66,14 @@ TypeScript 类型声明与入口文件同名，纯静态部署使用 `diagnostic
 使用 Git 和 Node.js 22+ 检出分支及固定的 MiaCode 子模块：
 
 ```sh
-git clone --branch WebEditorDev --recurse-submodules https://github.com/Team-MiaCode/MiaView_Web.git
+git clone --branch main --recurse-submodules https://github.com/Team-MiaCode/MiaView_Web.git
 cd MiaView_Web
-npm run runtime:fetch -- https://team-miacode.github.io/MiaView_Web/feature/renderer/
+npm run runtime:fetch -- https://team-miacode.github.io/MiaView_Web/renderer/
 npm run check:source
 npm run dev
 ```
 
-访问 [本地工作台](http://127.0.0.1:3030/) 或 [本地编辑器接入示例](http://127.0.0.1:3030/examples/editor.html)。`runtime:fetch` 会校验上游提交、原生构建指纹和文件哈希；也可下载对应提交的 `miaview-preview`，将其中的 `renderer/` 复制到仓库根目录后执行 `check:source` 与 `dev`。修改原生桥接、MiaCode 子模块或工具链后按下方步骤构建运行时。
+访问 [本地工作台](http://127.0.0.1:3030/) 或 [本地编辑器接入示例](http://127.0.0.1:3030/examples/editor.html)。`runtime:fetch` 会校验上游提交、原生构建指纹和文件哈希（未初始化 `vendor/MiaCode` 子模块时，可执行 `npm run check` 校验产物）；也可下载对应提交的 `miaview-preview`，将其中的 `renderer/` 复制到仓库根目录后执行 `check:source` 与 `dev`。修改原生桥接、MiaCode 子模块或工具链后按下方步骤构建运行时。
 
 ## 从源码构建
 
