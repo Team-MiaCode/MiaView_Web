@@ -227,8 +227,41 @@ async function exerciseDemo(page) {
   assert.ok(await page.locator("#settings-reference tbody tr").count() >= 20);
   await page.locator(".example summary").click();
   assert.equal(await page.locator(".example").evaluate(el => el.open), true);
-  await page.locator("#example-chart").click();
-  await page.waitForFunction(() => document.querySelector("#status").textContent === "MiaCode Example");
+  const demoResponses = new Map();
+  const onDemoResponse = response => {
+    const pathname = new URL(response.url()).pathname;
+    for (const name of ["maidata.txt", "track.mp3", "cover.png"]) {
+      if (pathname.endsWith(`/demo/${name}`)) {
+        demoResponses.set(name, { status: response.status(), url: response.url() });
+      }
+    }
+  };
+  page.on("response", onDemoResponse);
+  try {
+    await page.locator("#example-chart").click();
+    await page.waitForFunction(() => document.querySelector("#status").textContent === "MiaCode Example");
+    for (const name of ["maidata.txt", "track.mp3", "cover.png"]) {
+      assert.equal(demoResponses.get(name)?.status, 200, `Expected HTTP 200 for demo/${name}`);
+    }
+  } finally {
+    page.off("response", onDemoResponse);
+  }
+  const panelOpen = await page.locator("#remote-url-panel").evaluate(el => el.open);
+  if (!panelOpen) {
+    await page.locator("#remote-url-panel summary").click();
+    assert.equal(await page.locator("#remote-url-panel").evaluate(el => el.open), true);
+  }
+  await page.locator("#remote-maidata").fill("ftp://example.com/maidata.txt");
+  await page.locator("#remote-load").click();
+  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("http:") ||
+    document.querySelector("#status").textContent.includes("格式无效"));
+  await page.locator("#remote-maidata").fill(demoResponses.get("maidata.txt").url);
+  await page.locator("#remote-audio").fill(demoResponses.get("track.mp3").url);
+  await page.locator("#remote-cover").fill(demoResponses.get("cover.png").url);
+  await page.locator("#remote-video").fill("");
+  await page.locator("#remote-load").click();
+  await page.waitForFunction(() => document.querySelector("#status").textContent === "MiaCode Example" &&
+    document.querySelector("#sources").matches(":enabled"));
   const frame = page.frameLocator("#preview iframe");
   await frame.locator('button[title="播放"]').click();
   await frame.locator('button[title="暂停"]').waitFor();

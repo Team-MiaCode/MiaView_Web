@@ -16,11 +16,39 @@
   <main class="test-layout">
     <aside class="file-panel" aria-labelledby="file-heading">
       <h2 id="file-heading">谱面与媒体</h2>
-      <p class="hint">选择含 maidata.txt 的文件夹，或单独打开谱面和媒体文件。</p>
+      <p class="hint">可载入示例谱面、本地文件夹/文件，或通过远程 URL 载入谱面与媒体。</p>
       <fieldset id="sources" disabled>
+        <legend class="visually-hidden">谱面来源与播放参数</legend>
         <button class="file-button" type="button" id="example-chart">载入示例谱面</button>
         <label class="file-button">打开谱面文件夹<input id="folder" type="file" webkitdirectory multiple></label>
         <label class="file-button">打开谱面文件<input id="maidata" type="file" accept=".txt,text/plain"></label>
+        <details class="remote-panel" id="remote-url-panel">
+          <summary>远程 URL 载入</summary>
+          <form class="remote-form" id="remote-form" aria-labelledby="remote-form-title" novalidate>
+            <p class="remote-hint" id="remote-form-title">支持 http(s) 或同源相对路径，不可包含内嵌凭据。</p>
+            <div class="remote-field">
+              <label for="remote-maidata">谱面 URL（maidata.txt）<span class="required-mark" aria-hidden="true">*</span></label>
+              <input id="remote-maidata" name="maidata" type="url" inputmode="url" required autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid="false" aria-describedby="remote-form-title" data-error="remote-maidata-error" placeholder="https://…/maidata.txt">
+              <span class="field-error" id="remote-maidata-error" hidden></span>
+            </div>
+            <div class="remote-field">
+              <label for="remote-audio">音乐 URL（可选）</label>
+              <input id="remote-audio" name="audio" type="url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid="false" data-error="remote-audio-error" placeholder="https://…/track.mp3">
+              <span class="field-error" id="remote-audio-error" hidden></span>
+            </div>
+            <div class="remote-field">
+              <label for="remote-cover">封面 URL（可选）</label>
+              <input id="remote-cover" name="cover" type="url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" aria-invalid="false" data-error="remote-cover-error" placeholder="https://…/cover.png">
+              <span class="field-error" id="remote-cover-error" hidden></span>
+            </div>
+            <div class="remote-field">
+              <label for="remote-video">PV URL（可选）</label>
+              <input id="remote-video" name="video" type="url" inputmode="url" autocomplete="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" aria-invalid="false" data-error="remote-video-error" placeholder="https://…/pv.mp4">
+              <span class="field-error" id="remote-video-error" hidden></span>
+            </div>
+            <button class="file-button remote-submit" type="submit" id="remote-load">载入远程 URL</button>
+          </form>
+        </details>
         <label id="project-row" hidden>谱面<select id="project"></select></label>
         <label>难度<select id="difficulty" disabled></select></label>
         <label>画面比例
@@ -176,7 +204,11 @@ const preview = createPreview(document.querySelector("#preview"), {
   diagnostics: false,
 });
 await preview.ready;
-await preview.load({ maidata: { url: "./maidata.txt" }, difficulty: 5 });
+await preview.load({
+  maidata: { url: "./demo/maidata.txt" },
+  audio: "./demo/track.mp3",
+  cover: "./demo/cover.png",
+});
 
 window.addEventListener("pagehide", event =&gt; {
   if (!event.persisted) preview.destroy();

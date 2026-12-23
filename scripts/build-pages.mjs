@@ -55,6 +55,9 @@ if (existsSync(resolve(root, "examples/sdk-preview"))) {
       copyFileSync(sourcePath, targetPath);
     }
   }
+  const demoDir = resolve(root, "examples/sdk-preview/demo");
+  if (existsSync(demoDir))
+    cpSync(demoDir, resolve(output, "examples/sdk-preview/demo"), { recursive: true });
 }
 for (const name of ["react-preview.jsx", "chart-website-adapter.mjs"]) {
   if (existsSync(resolve(root, "examples", name)))

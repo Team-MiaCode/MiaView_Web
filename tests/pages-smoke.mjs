@@ -17,7 +17,8 @@ assert.equal(build.status, 0, build.stderr);
 const siteRoot = join(output, "site");
 const prefix = process.env.MIACODE_PAGES_PREFIX || "/MiaView_Web/";
 const mime = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
-  ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json", ".wav": "audio/wav", ".mp3": "audio/mpeg", ".svg": "image/svg+xml" };
+  ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json", ".txt": "text/plain; charset=utf-8",
+  ".wav": "audio/wav", ".mp3": "audio/mpeg", ".png": "image/png", ".svg": "image/svg+xml" };
 const server = createServer((request, response) => {
   // Deliberately omit dev upload/log routes: this must run on static hosting.
   if (!["GET", "HEAD"].includes(request.method)) { response.writeHead(405).end(); return; }
@@ -113,9 +114,28 @@ try {
       assert.equal(existsSync(join(siteRoot, "preview/renderer/sfx/break.wav")), false);
     }
     if (existsSync(join(siteRoot, "examples/sdk-preview/index.html"))) {
-      await page.goto(base + "examples/sdk-preview/index.html");
-      await page.locator("#sources:not([disabled])").waitFor({ timeout: 90000 });
-      assert.equal(new URL(await page.locator("#preview iframe").getAttribute("src")).pathname, `${prefix}${previewStatic ? "preview/" : ""}renderer/index.html`);
+      const demoStatuses = new Map();
+      const onDemoResponse = response => {
+        const pathname = new URL(response.url()).pathname;
+        for (const name of ["maidata.txt", "track.mp3", "cover.png"]) {
+          if (pathname.endsWith(`examples/sdk-preview/demo/${name}`)) {
+            demoStatuses.set(name, response.status());
+          }
+        }
+      };
+      page.on("response", onDemoResponse);
+      try {
+        await page.goto(base + "examples/sdk-preview/index.html");
+        await page.locator("#sources:not([disabled])").waitFor({ timeout: 90000 });
+        assert.equal(new URL(await page.locator("#preview iframe").getAttribute("src")).pathname, `${prefix}${previewStatic ? "preview/" : ""}renderer/index.html`);
+        await page.locator("#example-chart").click();
+        await page.waitForFunction(() => document.getElementById("status").textContent === "MiaCode Example", undefined, { timeout: 90000 });
+        for (const name of ["maidata.txt", "track.mp3", "cover.png"]) {
+          assert.equal(demoStatuses.get(name), 200, `Expected HTTP 200 for examples/sdk-preview/demo/${name}`);
+        }
+      } finally {
+        page.off("response", onDemoResponse);
+      }
     }
     await page.goto(base + "editor/index.html");
     await page.locator(".welcome-title").waitFor();
